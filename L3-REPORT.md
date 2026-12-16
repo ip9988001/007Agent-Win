@@ -830,3 +830,65 @@ processes(super-agent): 0；listen 46262: 0；C:\sa007-l3-acc\up exists: False�
 ```
 
 - **未发现 bug**（脚本无需修改）。
+
+### 10.4 验收项 4：真实模型调用验证（`refine-run` / `registry-sync`）— **PASS**
+
+隔离目录 `C:\sa007-l3-acc\model`：`data\` ← `install\seed-data` 副本（`registry.json` `total=131 entries=131`、`index\L3` 131 篇、`index\L1.md` 在）；隔离 `.env`（9 键：`WORKER_MODEL=deepseek-flash`、`DATA_DIR=C:\sa007-l3-acc\model\data`、`LISTEN_ADDR=127.0.0.1:46363`、`MODE=unrestricted`、`SHADOW_MODE=0`、`BACKUP_ENABLED=0`、`TIMEOUT_SEC=300`、`PROMPT_KEY`(len 64)、`DEEPSEEK_API_KEY`(len 35)——后两个由脚本从仓库根 `.env` 静默读入，**全程未打印值**）。命令进程内 `$env:SUPER_AGENT_ENV=...\model\.env`（不写系统/用户环境变量）。
+
+#### 1) `refine-run`（真实 LLM 精炼 L1 → Wiki）
+
+输入：隔离 `data\memory\l1\2026-12-16.log`（1228 B，3 行：Windows 服务注册/`sc failure` 参数、`fanoutWriter` 日志修复与杀进程 SCM 5.2s 拉起、6 个计划任务与 `SUPER_AGENT_EXTERNAL_SCHEDULER` 外部调度约定）。
+
+```powershell
+$env:SUPER_AGENT_ENV='C:\sa007-l3-acc\model\.env'
+.\bin\super-agent.exe refine-run --data-dir C:\sa007-l3-acc\model\data --date 2026-12-16
+# 2026/12/16 17:09:10 refine 2026-12-16: lines=3 written=3 failed=0
+# 2026/12/16 17:09:10 refine-run done: date=2026-12-16 lines=3 written=3 failed=0 skipped=false
+# exit=0  elapsed=3.4s
+```
+
+产物（真实模型响应落盘，无错误/无重试）：
+
+```text
+data\memory\wiki\concepts\fanoutWriter 日志写入修复.md                       773 B
+data\memory\wiki\concepts\SUPER_AGENT_EXTERNAL_SCHEDULER 外部调度约定.md    670 B
+data\memory\wiki\entities\super-agent Windows 服务部署.md                   719 B
+data\refine_last = 2026-12-16
+data\prompts\refine-2026-12-16\1797412147281411200-a2d4b3a52e6a0046.json.gz   1496 B（prompt 留痕）
+data\ledger.db:
+  execution_ledger 1 行：task_id=refine-2026-12-16  tool_id=refine-daily  command="refine 2026-12-16"
+                        exit_code=0  status=success  ts=2026-12-16T09:09:10Z  stdout_tail="lines=3 written=3 failed=0"
+  expense_ledger   1 行：task_id=refine-2026-12-16  session_id=sa-20261216T090907Z-5674c0  model=deepseek-flash
+                        prompt_tokens=555  completion_tokens=880  cost_cny_milli=4
+```
+
+Wiki 词条摘要（模型生成，节选）：`fanoutWriter 日志写入修复.md` → “SCM 启动时 stderr 句柄无效会导致 io.MultiWriter 直接无法继续写入、日志文件 0 字节；改为 fanoutWriter 后日志可正常写入”。
+
+#### 2) `registry-sync --missing`（真实 LLM 补齐 `when_to_use` → 落库）
+
+隔离数据准备：在副本 `registry.json` 中把 `cap-code-codegraph` 的 `when_to_use` 置空（`empty when_to_use 1 ['cap-code-codegraph']`，`total 131 entries 131` 不变；`index\L3` 仍 131 篇）。`registry-sync` 的 `--data-dir` 走 `config.Load()` 的 `DATA_DIR`（隔离 `.env`），故不传全局 `--data-dir`。
+
+```powershell
+$env:SUPER_AGENT_ENV='C:\sa007-l3-acc\model\.env'
+.\bin\super-agent.exe registry-sync --missing
+# cap-code-codegraph               when=查询代码符号、调用路径和改动影响面时使用         sub=search     conf=0.96
+# 2026/12/16 17:09:28 registry-sync done: updated=1
+# 2026/12/16 17:09:28 registry-sync: 处理 1 条
+# exit=0  elapsed=1.3s
+```
+
+回读隔离 `data\registry\registry.json`：
+
+```text
+cap-code-codegraph: when_to_use='查询代码符号、调用路径和改动影响面时使用'  subcategory=search  one_liner_len=82
+total=131 entries=131；empty when_to_use now: 0
+data\prompts\registry-sync\1797412166995039600-59401d6bbf49ea69.json.gz  1214 B（prompt 留痕）
+```
+
+> 说明：`runRegistrySyncCmd` 只接线了 `lc.DataDir`（prompt 留痕），未把 `lc.Ledger` 接上，因此 `registry-sync` 不在 `ledger.db` 记账——证据为模型输出行（`when=… conf=0.96`）+ `registry.json` 实际落库（`updated=1`）+ prompt 留痕文件。`refine-run` 则同时写 `execution_ledger` 与 `expense_ledger`。两次调用均真实连上 `https://api.deepseek.com`（模型 `deepseek-flash`），未见 key 无效/网络/配额错误，无重试。
+
+#### 3) 清理
+
+隔离目录 `C:\sa007-l3-acc\model`（含隔离 `.env`、数据、Wiki 产物、ledger、留痕）随 §10.5 整体删除；未改仓库数据与 `%ProgramData%` 数据。
+
+- **未发现 bug**（无需代码修改）。
