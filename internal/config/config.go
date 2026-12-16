@@ -88,7 +88,7 @@ type Config struct {
 func Defaults() *Config {
 	return &Config{
 		WorkerModel:           "deepseek-flash",
-		DataDir:               "./data",
+		DataDir:               DefaultDataDir(),
 		ListenAddr:            "127.0.0.1:6262",
 		MergeWindow:           60 * time.Second,
 		ForcedWake:            180 * time.Second,
@@ -114,7 +114,7 @@ func Defaults() *Config {
 func Load() (*Config, error) {
 	cfg := Defaults()
 	path := ""
-	cands := []string{os.Getenv("SUPER_AGENT_ENV"), "/etc/super-agent/.env", "./.env"}
+	cands := append([]string{os.Getenv("SUPER_AGENT_ENV")}, DefaultEnvCandidates()...)
 	for _, cand := range cands {
 		if cand == "" {
 			continue
@@ -129,7 +129,7 @@ func Load() (*Config, error) {
 		return cfg, nil
 	}
 	cfg.EnvFile = path
-	if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0077 != 0 {
+	if st, err := os.Stat(path); err == nil && EnvPermTooOpen(st) {
 		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("env file %s permissions too open (%04o), expected 0600", path, st.Mode().Perm()))
 	}
 	kv, err := parseEnvFile(path)

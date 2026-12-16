@@ -848,7 +848,7 @@ func ProbeEntry(e Entry) error {
 		// 服务条目是直接跑的脚本：文件必须可执行，否则执行器 exec 会报
 		// 权限错误。2026-11-18 核查：totp.js/link-selftest.cjs 只查在位
 		// 就放过，实际跑不起来——在位不够，还得能跑。
-		if info.Mode()&0111 == 0 {
+		if !executableFile(info, first) {
 			return fmt.Errorf("registry probe: 脚本 %q 不可执行（缺 +x）", first)
 		}
 		return nil
@@ -857,7 +857,7 @@ func ProbeEntry(e Entry) error {
 			return probePythonImport(strings.TrimPrefix(ep, "python3 -c "))
 		}
 		first := strings.Fields(ep)[0]
-		if strings.Contains(first, "/") {
+		if strings.ContainsAny(first, "/\\") {
 			info, err := os.Stat(first)
 			if err != nil {
 				return fmt.Errorf("registry probe: entry_point %q 不存在: %v", first, err)
@@ -865,7 +865,7 @@ func ProbeEntry(e Entry) error {
 			// 2026-12-04：存在不等于能跑。cli 的绝对路径必须是可执行文件，
 			// 否则执行器 exec 直接 permission denied——探针放过就是假 verified
 			// （cap-code-ghidra 之前 entry_point 写错、路径不存在也标了 verified）。
-			if info.IsDir() || info.Mode()&0111 == 0 {
+			if info.IsDir() || !executableFile(info, first) {
 				return fmt.Errorf("registry probe: entry_point %q 不可执行（mode %s）", first, info.Mode())
 			}
 			return nil

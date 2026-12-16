@@ -38,6 +38,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"007-super-agent/internal/config"
 	"007-super-agent/internal/executor"
 	"007-super-agent/internal/ledger"
 	"007-super-agent/internal/memory"
@@ -186,7 +187,8 @@ func ResolveAPIKey() (string, bool) {
 	if v := os.Getenv("DEEPSEEK_API_KEY"); v != "" {
 		return v, true
 	}
-	for _, cand := range []string{os.Getenv("SUPER_AGENT_ENV"), "/etc/super-agent/.env", "./.env"} {
+	cands := append([]string{os.Getenv("SUPER_AGENT_ENV")}, config.DefaultEnvCandidates()...)
+	for _, cand := range cands {
 		if cand == "" {
 			continue
 		}
