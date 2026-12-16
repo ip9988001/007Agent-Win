@@ -704,3 +704,129 @@ tasks remaining: 0；wrappers remaining: 0；scheduler line in .env: 0
 - `.env` 最终 sha256 = `5835BAA2…E97C`（与合入本地密钥后一致：`install-tasks.ps1` 追加的开关行被 `-Uninstall` 精确移除，其余 26 个键行不变）。
 - 说明：`uninstall-service.ps1` 不清任务（按设计），任务由 `install-tasks.ps1 -Uninstall` 清理；两项合并后无残留。
 - **未发现 bug**（本轮项 1/2 未触发代码修改）。
+
+### 10.3 验收项 3：`upgrade-rollback.ps1` 验证 — **PASS**
+
+全部在隔离目录 `C:\sa007-l3-acc\up` + 临时服务 `sa007-l3-up`（`-Listen 127.0.0.1:46262`，隔离 `.env` 只含键 `PROMPT_KEY`/`DEEPSEEK_API_KEY`/`WORKER_MODEL`/`DATA_DIR`/`LISTEN_ADDR`/`MODE`/`SHADOW_MODE`/`TIMEOUT_SEC`/`BACKUP_ENABLED`/`SUPER_AGENT_EXTERNAL_SCHEDULER`）内进行，**未碰正式 `%ProgramData%` 数据与正式服务**。
+
+#### 1) `-SelfTest`（纯函数 4 分支）
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\upgrade-rollback.ps1 -SelfTest
+# [upgrade] SelfTest: phase=new health_ok=False → rollback
+# [upgrade] SelfTest: phase=new health_ok=True → commit
+# [upgrade] SelfTest: phase=rollback health_ok=True → rolled-back
+# [upgrade] SelfTest: phase=rollback health_ok=False → rollback-failed
+# [upgrade RESULT] SELFTEST_PASS        (exit 0)
+```
+
+#### 2) `-DryRun`（隔离路径）
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\upgrade-rollback.ps1 -DryRun -ServiceName sa007-l3-up `
+  -ExePath C:\sa007-l3-acc\up\bin\super-agent.exe -NewExe C:\sa007-l3-acc\up\new\super-agent.exe `
+  -DataDir C:\sa007-l3-acc\up\data -EnvFile C:\sa007-l3-acc\up\super-agent.env `
+  -HealthUrl http://127.0.0.1:46262 -RollbackRoot C:\sa007-l3-acc\up\rollback -RestoreData
+# [upgrade] DryRun: 1) sc.exe stop sa007-l3-up → 等 STATE=STOPPED（30s）
+# [upgrade] DryRun: 2) 备份 exe ... → C:\sa007-l3-acc\up\rollback\<yyyyMMdd-HHmmss>\exe\super-agent.exe；data 关键文件（ledger.db*、registry、index、memory、session-state.json）→ ...\data\
+# [upgrade] DryRun: 3) 替换 exe：...\new\super-agent.exe → ...\bin\super-agent.exe
+# [upgrade] DryRun: 4) sc.exe start sa007-l3-up → 健康门：GET http://127.0.0.1:46262/sessions 与 GET http://127.0.0.1:46262/ 均 200（≤30s；优先 health-gate，回落 PowerShell HTTP）
+# [upgrade] DryRun: 5) 健康门通过 → commit；失败 → 停服务 → 还原 exe（-RestoreData=True 时还原 data）→ 启服务 → 健康门 → rolled-back(exit 2) / rollback-failed(exit 1)
+# [upgrade] DryRun: 6) 回滚包保留最近 5 份（...\rollback），旧的删除；.env 不入包、不改动（只记 sha256）
+# [upgrade RESULT] DRYRUN                 (exit 0)
+```
+
+#### 3) `-RestoreData` 实跑（坏新版本 → 健康失败 → 回滚 + 还原 data）
+
+构造（隔离实例准备）：
+
+```text
+up\bin\super-agent.exe  ← 复制仓库 bin\super-agent.exe（旧版本，sha256 3A03979A4B52E66218699EDECBB8ED24576F66DDB6436CB07F9320FEFC70F629）
+up\data\                 ← 复制 install\seed-data（131:131）后用旧 exe 在 46262 起一次再优雅停：生成 ledger.db(98304B)、memory\（vectors.db 20480B + carryover/l1/wiki）；升级前快照 145 个 data 文件
+up\new\super-agent.exe   ← “坏新版本”桩（Go 编译，sha256 4361AE909691C35D1C173EE1841356A1B65553C663511711D02E14112BCA89B5）：
+                            启动时按 --data-dir 把 ledger.db 写成 "TAMPERED-BY-BAD-NEW-EXE"、registry.json 写成 {"tampered":true}、
+                            memory\tampered-by-new-exe.txt 写 "tampered"，睡 4s 后 exit 1（不连 SCM、不监听）→ sc start FAILED 1053
+临时服务 sa007-l3-up：install-service.ps1 -ServiceName sa007-l3-up -ExePath up\bin\super-agent.exe -DataDir up\data -EnvFile up\super-agent.env -Listen 127.0.0.1:46262
+                    -FailureActions 'restart/3600000/restart/3600000/restart/3600000/restart/3600000'（避免 SCM 5s 立即重启干扰；隔离实例）
+```
+
+实跑（`-RestoreData`）：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\upgrade-rollback.ps1 -ServiceName sa007-l3-up `
+  -InstallDir C:\sa007-l3-acc\up -ExePath C:\sa007-l3-acc\up\bin\super-agent.exe -NewExe C:\sa007-l3-acc\up\new\super-agent.exe `
+  -DataDir C:\sa007-l3-acc\up\data -EnvFile C:\sa007-l3-acc\up\super-agent.env `
+  -HealthUrl http://127.0.0.1:46262 -RollbackRoot C:\sa007-l3-acc\up\rollback -HealthTimeoutSec 20 -RestoreData
+```
+
+```text
+[upgrade] 1) 停服务 sa007-l3-up ...
+[upgrade] 2) 备份当前 exe 与 data 关键文件 ...
+[upgrade OK] 回滚包：C:\sa007-l3-acc\up\rollback\20261216-170603（exe sha256=3A03979A…F629，data 备份项=ledger.db,registry\,index\,memory\）
+[upgrade] 3) 替换 exe：C:\sa007-l3-acc\up\new\super-agent.exe → C:\sa007-l3-acc\up\bin\super-agent.exe
+[upgrade] 4) 启服务并健康门（≤20s）...
+[upgrade WARN] 服务未进入 RUNNING（当前 STOPPED）：[SC] StartService FAILED 1053 (The service did not respond ...)
+[upgrade WARN] 新版本健康门未通过（startOk=False healthOk=False），开始自动回滚 ...
+[upgrade] 按 -RestoreData 还原 data 关键文件 ...
+[upgrade OK] 回滚成功：旧版本 exe 已还原并在运行（http://127.0.0.1:46262；exe sha256=3A03979A…F629；data 是否还原=True）
+[upgrade RESULT] ROLLED_BACK（rollback_pkg=C:\sa007-l3-acc\up\rollback\20261216-170603）
+upgrade exit=2 elapsed=7.9s
+```
+
+回滚包 `meta.json`（备份项与环境哈希，**不含密钥值**）：
+
+```json
+{
+  "timestamp": "20261216-170603", "service": "sa007-l3-up",
+  "exe_before": "3A03979A4B52E66218699EDECBB8ED24576F66DDB6436CB07F9320FEFC70F629",
+  "exe_new": "4361AE909691C35D1C173EE1841356A1B65553C663511711D02E14112BCA89B5",
+  "data_backed": ["ledger.db", "registry\\", "index\\", "memory\\"],
+  "env_sha256": "F76F0DCA…6662", "restore_data": true
+}
+```
+
+回滚后核对：
+
+```text
+up\bin\super-agent.exe sha256 = 3A03979A…F629（== 旧版本，已还原）
+回滚包 data\ledger.db sha256 == 升级前 ledger.db 快照哈希：True
+up\data\memory\tampered-by-new-exe.txt exists: False
+up\data\registry\registry.json 恢复为合法 JSON：total 131 entries 131
+旧服务 RUNNING；GET http://127.0.0.1:46262/ → 200；GET /sessions → 200
+```
+
+数据哈希比对（旧服务停稳后快照 vs 升级前 145 文件）：
+
+```text
+pre files 145, post files 145
+registry/ + index/ + memory/ 下 143 个文件（含 registry.json 与全部 index/L1、L2、L3）：哈希逐一相等，无缺失/无多余
+ledger.db、memory/vectors.db 两项与升级前不同 → 对照实验：对还原后的旧服务再做一次 Start-Service→200→Stop-Service，
+  ledger.db 哈希 4201B01E… vs 406AE7C3… 不同、vectors.db 哈希也不同 → 这两个 SQLite 文件每次正常启停都会被运行时写入，
+  属于预期；还原时点的内容由“回滚包 data\ledger.db sha256 == 升级前快照”证明（Restore-DataFiles 是停服状态下的整文件 Copy-Item）。
+```
+
+反向对照（**不带** `-RestoreData` 重跑同一坏新版本升级，`-HealthTimeoutSec 8`）：
+
+```text
+[upgrade WARN] 新版本健康门未通过（startOk=False healthOk=False），开始自动回滚 ...
+[upgrade RESULT] ROLLBACK_FAILED（startOk=False healthOk=False exe_sha256=3A03979A…F629；回滚包 ...\20261216-170704；-RestoreData=False）
+upgrade(no RestoreData) exit=1 elapsed=8.3s
+service state: STOPPED
+exe sha256: 3A03979A…F629（exe 仍按脚本边界还原）
+data ledger.db head: TAMPERED-BY-BAD-NEW-EXE
+data registry.json head: {"tampered":true}
+tamper marker exists: True
+```
+
+> 反向对照说明：只回滚 exe 时坏版本留下的数据破坏保留，旧 exe 启动即因 registry/ledger 损坏退出，健康门失败 → `ROLLBACK_FAILED`（exit 1）——**与上一条 exit 2 的 `ROLLED_BACK` 形成对照，证明 `-RestoreData` 分支确实执行并生效**（不是空跑）。
+
+#### 4) 清理
+
+```text
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\uninstall-service.ps1 -ServiceName sa007-l3-up
+# [service OK] 服务 sa007-l3-up 已删除 / [service RESULT] UNINSTALLED   (exit 0)
+sc.exe query sa007-l3-up → OpenService FAILED 1060
+processes(super-agent): 0；listen 46262: 0；C:\sa007-l3-acc\up exists: False（隔离目录、回滚包、桩源码、隔离 .env 已整体删除）
+```
+
+- **未发现 bug**（脚本无需修改）。
