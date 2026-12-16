@@ -1,9 +1,43 @@
-# Windows 原生适配 · L1 阶段状态
+# Windows 原生适配 · 状态（L1 完成 · L2 完成）
 
-- 分支：`feat/windows-native`
+- 分支：`feat/windows-native`（未 push）
 - 基线：`a51139f`（Windows 适配前源码）
 - L1 收尾代码提交：`d787e81`（文档随 L1 收口一并提交）
-- 最终验证环境：Windows Server（amd64）、Go 工具链在 `C:\tools\go\bin`、`GOFLAGS=-mod=readonly`
+- L2 提交：`9998336`（askpass）、`0bd4eeb`（入口分派/探针/registrysync/forge）、`d97b53f`（PowerShell 安装脚本 + 39 工具清单 + 131:131 种子）、`bfd5fa9`（Ollama 脚本 + verify-windows + 测试守卫）、`docs 提交（HEAD）`（STATUS.md / L2-REPORT.md）
+- 最终验证环境：Windows Server（amd64）、Go 1.26.12 在 `C:\tools\go\bin`、Git 2.56.1 在 `C:\tools\PortableGit\cmd`、`GOFLAGS=-mod=readonly`
+
+## L2 阶段状态（详见 `L2-REPORT.md`）
+
+### 已完成
+
+1. **askpass 12 项转绿**：`internal/backup` 平台隔离 `askpass_unix.go`（`sa007-askpass-*.sh`，0700）/ `askpass_windows.go`（`sa007-askpass-*.cmd`，`@echo %SUPER_AGENT_GIT_TOKEN%`）；`testLedger` 补 `t.Cleanup(ledger.Close)` 修复 Windows 文件占用导致的 12 项 TempDir 清理失败；新增真实 `git credential fill` 用例。`go test ./internal/backup` 全绿。
+2. **PowerShell 一键安装**：`install/install-007.ps1` + 根目录 `install-windows.ps1`；参数 `-InstallDir/-DataDir/-Tools(all|core|列表)/-DryRun/-SkipTools/-NoService/-ToolsDir/-SkipOllama/-EnvFile`；PS 5.1 实跑 `-DryRun`（core 10 项 / all 39 项）通过；本机实装 python3 3.11.2、node v22.23.4、npm 10.9.9、uv 0.13.5、rg 13.0.0、jq 1.6、bandit 1.9.4、edge-tts 7.3.1 并通过自检。
+3. **39 工具清单**：`install/windows-tools.json`（机器可读）+ `install/TOOLS-WINDOWS.md`（人读）；`install/seed-data/` 为 131:131 一致快照（registry.Load 校验通过），安装脚本复制前自检 131:131。
+4. **入口分派 / 探针 / registrysync / forge**：`internal/winenv`（`.sh`→Git Bash、`.py`→python、`.js/.cjs`→node、`.ps1`→powershell、Linux 绝对路径→Windows 命令名 LookPath）；`registry.ProbeEntry` 平台化；registrysync 扫 `%LOCALAPPDATA%\Programs`、`C:\tools` 等；forge wrapper 生成 `.cmd`/`.ps1`；`registry.Load` 1:1 校验未放宽。
+5. **Ollama 接入**：`install/install-ollama.ps1`（winget/官方安装器 → `ollama pull qwen3-embedding:0.6b` → 计划任务 `sa007-ollama` ONSTART/SYSTEM → `/api/embed` 冒烟）；本机未实装 Ollama，完成 `-DryRun` 与 `internal/memory/semantic_http_test.go` mock HTTP 单测（1024 维 + 404）。
+6. **验收**：`verify-windows.ps1` 实跑 **16 PASS / 0 FAIL**（build/vet/test/DryRun/隔离实例冒烟：`GET /`、`GET /sessions`、`POST /wake`、`GET/DELETE /sessions/smoke-sess`、shadow 无外呼）。
+
+### 最终验证（L2）
+
+| 命令 | 结果 |
+| --- | --- |
+| `go build ./...`（windows/amd64） | exit 0 |
+| `go build -o .\bin\super-agent.exe .\cmd\super-agent` | exit 0 |
+| `go vet ./...` | exit 0 |
+| `go test ./... -count=1` | exit 0，20 个有测试包全 ok，**0 FAIL** |
+| `go build ./...`（linux/amd64） | exit 0 |
+| `verify-windows.ps1` | exit 0，16 PASS / 0 FAIL |
+
+### L2 剩余 / 留 L3
+
+- Ollama 真机安装/拉模型/无登录计划任务未实测（约 1GB 安装包；mock HTTP 单测已覆盖代码路径）。
+- 22 个非 core 工具仅清单 + DryRun（`tesseract/magick/mpv/ffmpeg` 需 winget 机器核实）；`gitleaks`/`yt-dlp` 因 GitHub 大文件带宽未完成本机安装。
+- `lightpanda` 官方无 Windows 二进制（设计上不可用）。
+- Windows 服务化（super-agent Service/计划任务）、README 支持系统表更新留 L3。
+
+---
+
+## L1 阶段状态（历史记录，完成于 `d86a651`）
 
 ## 一、L1 阶段状态
 
