@@ -66,6 +66,9 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 if (-not $env:GOFLAGS) { $env:GOFLAGS = '-mod=readonly' }
+# Python CLI（uv tool 装的 httpx 等）在中文 Windows 的 GBK 管道/控制台里打印 emoji
+# 会 UnicodeEncodeError 退出 1（实测 `httpx --help`）。统一开启 UTF-8 模式，下面落盘到机器级环境变量。
+if (-not $env:PYTHONUTF8) { $env:PYTHONUTF8 = '1' }
 
 # ---------- 0. 基础环境 ----------
 try {
@@ -545,6 +548,8 @@ SUPER_AGENT_BASH=<可选：同上，registry 探针对 .sh 用>
 }
 Write-EnvTemplate
 Set-EnvVar 'SUPER_AGENT_ENV' $EnvFile
+# Python UTF-8 模式（跨进程持久化）：避免 Python CLI 在 GBK 管道里打印 emoji 崩溃。
+Set-EnvVar 'PYTHONUTF8' '1'
 
 # ---------- 4. 按清单安装 39 工具 ----------
 function Install-OneTool {
@@ -720,7 +725,24 @@ function Install-OneTool {
           if ($headless) {
             New-Item -ItemType Directory -Path $bindir -Force | Out-Null
             $shim = Join-Path $bindir 'ghidra.cmd'
-            [System.IO.File]::WriteAllText($shim, "@echo off`r`ncall `"$headless`" %*`r`n")
+            $ghidraRoot = Split-Path -Parent (Split-Path -Parent $headless)
+            $props = Join-Path $ghidraRoot 'Ghidra\application.properties'
+            # analyzeHeadless.bat 不认 --version（打印 Usage 后 exit 255）；shim 对
+            # `ghidra --version` / `-version` 直接读 application.properties 输出，
+            # 其余参数原样转发给 analyzeHeadless.bat。
+            $ghidraShim = @'
+@echo off
+setlocal
+if /i "%~1"=="--version" goto :sa007ver
+if /i "%~1"=="-version" goto :sa007ver
+call "__HEADLESS__" %*
+exit /b %ERRORLEVEL%
+:sa007ver
+for /f "tokens=2 delims==" %%A in ('findstr /b /c:"application.version=" "__PROPS__"') do echo Ghidra %%A
+exit /b 0
+'@
+            $ghidraShim = $ghidraShim.Replace('__HEADLESS__', $headless).Replace('__PROPS__', $props)
+            [System.IO.File]::WriteAllText($shim, $ghidraShim, (New-Object System.Text.ASCIIEncoding))
             Add-PathDir $bindir
           } else { $missing += 'analyzeHeadless.bat' }
         }

@@ -135,6 +135,7 @@ if ($DryRun) {
     else { Write-Info2 "DryRun: 非管理员，无法建 ONSTART SYSTEM 任务；将依赖 Ollama 的当前用户登录自启并提示" }
   }
   Write-Info2 ("DryRun: 将 POST {0}/api/embed 验证 embeddings[0] 非空并打印维度" -f $OllamaUrl)
+  if ($script:IsAdmin) { Write-Info2 'DryRun: 将把 ollama.exe 所在目录幂等写入 Machine PATH（安装器只写 User PATH）' }
   Write-Host '[ollama RESULT] DRYRUN'
   exit 0
 }
@@ -180,6 +181,27 @@ if (-not $exe) {
     exit 1
   }
   Write-Ok2 "Ollama 已安装：$exe"
+}
+
+# 1.5 PATH：Ollama 安装器只写当前用户的 User PATH；这里幂等补进 Machine PATH，
+# 让 SYSTEM 计划任务之外的其它账户/新进程也能直接解析 `ollama`。
+if ($script:IsAdmin -and $exe) {
+  $ollamaDir = Split-Path -Parent $exe
+  try {
+    $oldPath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    if ($null -eq $oldPath) { $oldPath = '' }
+    $has = $false
+    foreach ($p in ($oldPath -split ';')) {
+      if ($p.Trim().TrimEnd('\').ToLowerInvariant() -eq $ollamaDir.TrimEnd('\').ToLowerInvariant()) { $has = $true }
+    }
+    if (-not $has) {
+      [Environment]::SetEnvironmentVariable('Path', (($ollamaDir + ';' + $oldPath).TrimEnd(';')), 'Machine')
+      Write-Ok2 "已把 Ollama 目录写入 Machine PATH：$ollamaDir"
+    } else {
+      Write-Info2 "Machine PATH 已含 Ollama 目录：$ollamaDir"
+    }
+    if ($env:Path -notlike "*$ollamaDir*") { $env:Path = $ollamaDir + ';' + $env:Path }
+  } catch { Write-Warn3 "写 Machine PATH 失败：$($_.Exception.Message)" }
 }
 
 # 2. 共享模型目录（计划任务以 SYSTEM 跑时也能用到同一份模型）

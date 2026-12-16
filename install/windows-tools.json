@@ -75,8 +75,8 @@
       "name": "camoufox", "title": "camoufox", "category": "fetch",
       "linux_version": "0.5.9", "windows_version": "0.5.9",
       "core": false, "method": "uv", "uv_spec": "camoufox==0.5.9",
-      "bin": ["camoufox.exe"], "verify": "camoufox --version", "adapt": "native",
-      "adapt_note": "Linux 侧是 Python API（python3 -c import camoufox）；Windows 用 uv tool 安装带 CLI 的同一包，等效可用。"
+      "bin": ["camoufox.exe"], "verify": "camoufox version", "adapt": "native",
+      "adapt_note": "Linux 侧是 Python API（python3 -c import camoufox）；Windows 用 uv tool 安装带 CLI 的同一包，等效可用。上游 CLI 只有子命令 version（无 --version），验证用 camoufox version。"
     },
     {
       "name": "chrome-nosandbox", "title": "chrome-nosandbox", "category": "fetch",

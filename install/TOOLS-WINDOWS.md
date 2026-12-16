@@ -71,11 +71,11 @@ Windows 命令名再 `LookPath`（`/root/super-agent-007/tools/scripts/ghidra-he
 | 2 | playwright | fetch | 1.64.1 | npm `playwright@1.64.1`（需 node）；浏览器 `npx playwright install chromium` | `node\node_modules\.bin\playwright.cmd`、`npx.cmd` | `playwright --version` | 原样用（.cmd） |
 | 3 | lightpanda | fetch | 1.1.0-nightly | **无 Windows 构建**（官方 nightly 仅 linux/macos） | — | `lightpanda version`（预期失败） | 不可用（WSL2/源码自建） |
 | 4 | scrapling | fetch | 0.5 | `uv tool install "scrapling[all]==0.5"` | `C:\tools\bin\scrapling.exe` | `scrapling --version` | 原样用（uv 装） |
-| 5 | httpx | fetch | 0.28.1 | `uv tool install "httpx[cli]==0.28.1"` | `C:\tools\bin\httpx.exe` | `httpx --help` | 原样用（uv 装） |
+| 5 | httpx | fetch | 0.28.1 | `uv tool install "httpx[cli]==0.28.1"`（安装脚本写机器级 `PYTHONUTF8=1`，避免 GBK 管道下打印 emoji 崩溃） | `C:\tools\bin\httpx.exe` | `httpx --help` | 原样用（uv 装） |
 | 6 | yt-dlp | fetch | 2026.10.21 | GitHub release `yt-dlp.exe` 单文件 | `C:\tools\bin\yt-dlp.exe` | `yt-dlp --version` | 原样用 |
 | 7 | curl | fetch | 7.88.1 | Windows 10/Server 2019+ 自带 `System32\curl.exe`（winget `curl.curl` 兜底） | `C:\Windows\System32\curl.exe` | `curl --version` | 原样用（版本随系统） |
 | 8 | gh | fetch | 2.103.2 | winget `GitHub.cli` → 直链 `gh_2.103.2_windows_amd64.zip` | `C:\tools\gh\...\bin\gh.exe` | `gh --version` | 原样用 |
-| 9 | camoufox | fetch | 0.5.9 | `uv tool install camoufox==0.5.9`（Linux 为 Python API） | `C:\tools\bin\camoufox.exe` | `camoufox --version` | 原样用（uv 装） |
+| 9 | camoufox | fetch | 0.5.9 | `uv tool install camoufox==0.5.9`（Linux 为 Python API） | `C:\tools\bin\camoufox.exe` | `camoufox version` | 原样用（uv 装） |
 | 10 | chrome-nosandbox | fetch | playwright chromium 封装 | 安装脚本生成 shim（定位 playwright chromium） | `C:\sa007\bin\chrome-nosandbox.cmd` | `chrome-nosandbox --version` | shim |
 | 11 | rea | code | 6.8.0 | npm `rea-agents@6.8.0` | `...\node_modules\.bin\rea.cmd` | `rea --version` | 原样用（.cmd） |
 | 12 | codegraph | code | 1.6.2 | npm `@colbymchenry/codegraph@1.6.2` | `...\bin\codegraph.cmd` | `codegraph --version` | 原样用（.cmd） |
@@ -127,7 +127,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-ollama
 ```
 
 - 安装：winget `Ollama.Ollama` 优先；缺失时下载官方 `https://ollama.com/download/OllamaSetup.exe`
-  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`（约 1GB）。
+  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`（v0.40.22 实际约 2.0GB，GitHub release 单连接仅几十 KB/s；
+  本机 L3 阶段 B 用多连接分段下载后手动 `OllamaSetup.exe /VERYSILENT ...` 静默安装，再跑本脚本接管）。
+- PATH：安装器只写 User PATH；脚本在管理员下幂等把 `ollama.exe` 所在目录补进 **Machine PATH**，
+  新进程 `where.exe ollama` 可解析（SYSTEM 计划任务用绝对路径，不依赖 PATH）。
 - 拉模型：`ollama pull qwen3-embedding:0.6b`；模型目录统一到 `%ProgramData%\super-agent\ollama-models`
   （`OLLAMA_MODELS` 机器级环境变量）。
 - 开机自启 / 无登录可用：管理员下创建计划任务 `sa007-ollama`（`ONSTART`，`SYSTEM` 运行
@@ -136,3 +139,61 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-ollama
 - 验证：POST `/api/embed` `{"model":"qwen3-embedding:0.6b","input":["..."]}` → 检查 `embeddings[0]` 非空并打印维度（1024）。
 - 单测覆盖：`internal/memory/semantic_http_test.go` 用 `httptest` 构造 Ollama `/api/embed` mock
   （1024 维向量 + 404 错误），走真实 HTTP 代码路径验证 Rebuild/Search/QueryInstruction 与错误传播。
+- 真实服务验收测试：`internal/memory/semantic_live_test.go` 的 `TestLiveSemanticRecall` 默认 skip，
+  本机已装 Ollama 时用 `SA007_LIVE_OLLAMA=1 go test ./internal/memory -run TestLiveSemanticRecall -v -count=1`
+  跑真实 `qwen3-embedding:0.6b`：Rebuild 4 篇 → `Dim()==1024` → 零词法重叠问句经 `Recall` 命中语义最近页。
+
+## 3. 本机验证状态（L3 收尾验收 阶段 B，2026-12-16）
+
+`install\install-007.ps1 -Tools all` 全量重跑：exit 0，**43 项记录 = ok 4（super-agent.exe / seed-data /
+chrome-nosandbox / ollama）+ present 38（.env + 37 工具）+ unavailable 1（lightpanda），需关注 0**；
+`C:\sa007\install-report.json` 为本次结果。39 工具口径：**PASS 38 / FAIL 0 / SKIP 1（lightpanda）**。
+所有 PATH 目录已写入 Machine PATH，新进程（仅 Machine PATH）`where.exe <tool>` 全部可解析。
+
+| # | 工具 | 结果 | 实测版本 / 关键输出（`verify` 命令） | 实装方式 / 备注 |
+|---|---|---|---|---|
+| 1 | agent-reach | PASS | `agent-reach help` → `agent-reach — internet access for AI agents` | uv tool `git+…@v1.6.0`（首次网络失败，重试成功） |
+| 2 | playwright | PASS | `playwright --version` → `Version 1.64.1`；Chromium 156.0.8078.4 已装，`chromium.launch()` 实测出 `pw-ok-js` | npm -g；浏览器包 curl 分段下载后解压到 `%LOCALAPPDATA%\ms-playwright\chromium-1248` 等 4 个目录 + `INSTALLATION_COMPLETE`（node 下载器卡 0%，见 §11 报告） |
+| 3 | lightpanda | **SKIP** | — | 无 Windows 官方二进制（manifest `method=unavailable`） |
+| 4 | scrapling | PASS | `scrapling --version` → `Scrapling, version 0.5` | uv tool `scrapling[all]==0.5` |
+| 5 | httpx | PASS | `httpx --help` → `HTTPX 🦋 …` | uv tool；中文 Windows GBK 管道下打印 emoji 会 `UnicodeEncodeError`，安装脚本已写机器级 `PYTHONUTF8=1` |
+| 6 | yt-dlp | PASS | `yt-dlp --version` → `2026.10.21` | 单文件 exe → `C:\tools\bin\yt-dlp.exe` |
+| 7 | curl | PASS | `curl --version` → `curl 8.9.1 (Windows)` | 系统内置 `System32\curl.exe` |
+| 8 | gh | PASS | `gh --version` → `gh version 2.103.2 (2026-10-23)` | zip → `C:\tools\gh\bin\gh.exe` |
+| 9 | camoufox | PASS | `camoufox version` → `Camoufox v0.5.9 / Playwright v1.62.0` | uv tool；上游无 `--version`，manifest 验证命令已改 `camoufox version` |
+| 10 | chrome-nosandbox | PASS | `chrome-nosandbox.cmd --dump-dom file:///…/cn-test.html` → `<h1 id="t">sa007-chrome-ok-js</h1>` | shim；注意 `--version` 会被 headless Chrome 当普通参数挂起，功能验证用 `--dump-dom` |
+| 11 | rea | PASS | `rea --version` → `6.8.0` | npm -g `rea-agents@6.8.0` |
+| 12 | codegraph | PASS | `codegraph --version` → `1.6.2` | npm -g `@colbymchenry/codegraph@1.6.2`（L2 既有 1.6.7 在批量 npm -g 重排全局树后丢失，已按清单固定版本重装） |
+| 13 | semgrep | PASS | `semgrep --version` → `1.182.1` | uv tool |
+| 14 | ast-grep | PASS | `ast-grep --version` → `ast-grep 0.51.0` | zip → `C:\tools\ast-grep`（含 `ast-grep.exe`、`sg.exe`，无需 shim） |
+| 15 | trivy | PASS | `trivy --version` → `Version: 0.76.1` | zip → `C:\tools\trivy\trivy.exe` |
+| 16 | gitleaks | PASS | `gitleaks version` → `8.30.1` | zip → `C:\tools\gitleaks\gitleaks.exe` |
+| 17 | bandit | PASS | `bandit --version` → `bandit 1.9.4` | uv tool（L2 已装） |
+| 18 | pip-audit | PASS | `pip-audit --version` → `pip-audit 2.10.1` | uv tool |
+| 19 | ghidra | PASS | `ghidra --version` → `Ghidra 12.2`；`ghidra.cmd <proj> TestProj -import C:\Windows\System32\hostname.exe -noanalysis` → `Import succeeded`（24s） | zip → `C:\tools\ghidra\ghidra_12.2_PUBLIC`；shim 对 `--version/-version` 读 `Ghidra\application.properties` 输出，其余参数转发 `analyzeHeadless.bat` |
+| 20 | rg | PASS | `rg --version` → `ripgrep 13.0.0` | L2 已装 |
+| 21 | git | PASS | `git --version` → `git version 2.56.1.windows.2` | L2 已装（PortableGit） |
+| 22 | claude-seo | PASS | 种子文件存在 `tools/seo-toolkit/claude-seo/scripts/claude-seo` | 私密种子 |
+| 23 | geo-seo-aeo | PASS | 种子文件存在 `tools/seo-toolkit/geo-seo-aeo-skill/scripts/audit.py` | 私密种子 |
+| 24 | content-scorers | PASS | 种子文件存在 `tools/seo-toolkit/claude-seo/scripts/content_quality.py` | 私密种子 |
+| 25 | hyperframes | PASS | `hyperframes --version` → `0.9.63` | npm -g |
+| 26 | impeccable | PASS | 种子文件存在 `tools/skills/impeccable/scripts/impeccable` | 私密种子 |
+| 27 | python3 | PASS | `python3 --version` → `Python 3.11.2` | L2 已装（`C:\sa007\bin\python3.cmd` shim） |
+| 28 | node | PASS | `node --version` → `v22.23.4` | L2 已装 |
+| 29 | npm | PASS | `npm --version` → `10.9.9` | L2 已装 |
+| 30 | uv | PASS | `uv --version` → `uv 0.13.5` | L2 已装 |
+| 31 | yarn | PASS | `yarn --version` → `1.22.22` | npm -g |
+| 32 | java | PASS | `java -version` → `openjdk version "25.0.5.1" … Temurin-25.0.5.1+2` | Adoptium zip → `C:\tools\jdk25\jdk-25.0.5.1+2`（Ghidra 依赖） |
+| 33 | pandoc | PASS | `pandoc --version` → `pandoc.exe 2.17.1.1` | zip → `C:\tools\pandoc\pandoc-2.17.1.1` |
+| 34 | ffmpeg | PASS | `ffmpeg -version` → `ffmpeg version N-129999-g28c10b376f-20261215`（BtbN master-latest gpl） | gyan.dev 实测 ~50KB/s（25 分钟下不完 119MB），改用 BtbN/FFmpeg-Builds 镜像下载 → `C:\tools\ffmpeg\ffmpeg-master-latest-win64-gpl\bin`（版本随源，与清单「版本随源」口径一致） |
+| 35 | edge-tts | PASS | `edge-tts --version` → `7.3.1` | uv tool（L2 已装） |
+| 36 | jq | PASS | `jq --version` → `jq-1.6` | L2 已装 |
+| 37 | tesseract | PASS | `tesseract --version` → `tesseract v5.4.0.20240606` / `leptonica-1.84.1` | 无 winget、digi.bib 403 → GitHub `UB-Mannheim/tesseract` v5.4.0.20240606 安装器 `/S` 静默装到默认 `C:\Program Files\Tesseract-OCR`（`/D=` 未生效），已加入 Machine PATH |
+| 38 | magick | PASS | `magick --version` → `ImageMagick 7.1.2-38 Q16 x64` | `download.imagemagick.org` portable 7z（12.3MB，分段下载）→ `C:\tools\magick`（7zr 解压） |
+| 39 | mpv | PASS | `mpv --version` → `mpv v0.42.0-269-gafd386480` | shinchiro 20261210 7z → `C:\tools\mpv`（7zr 解压） |
+
+补充：本机无 winget/scoop/choco；大文件（OllamaSetup.exe 2.04GB、ghidra 570MB、jdk 141MB、ffmpeg 119MB、
+playwright 浏览器 330MB、模型 639MB）均先 HEAD 测速，用 `curl.exe` 多连接 Range 分段 + 续传下载；
+GitHub 直连不稳时回退 `ghfile.geekertao.top` / `gh-proxy.com` 镜像。`7zr.exe`（7-Zip 26.04，602KB）仅作
+ImageMagick/mpv 解压工具，未纳入 39 工具清单（位于临时下载目录，验收后已清理；系统 `tar.exe` 的
+libarchive 不支持 7z 的 LZMA 编码）。
