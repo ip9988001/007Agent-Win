@@ -940,4 +940,156 @@ C:\sa007: 存在但为 L2 install-007.ps1 既有产物（CreationTime 2026/12/16
 3. **`registry-sync` 不写 `ledger.db`**（现设计，`runRegistrySyncCmd` 未接 `lc.Ledger`）：其真实调用证据依赖 stdout/registry 落库/prompt 留痕；如需账本审计需另行接线（本轮不需改）。
 4. **真实模型调用的输入是构造的隔离样例**（1 份 3 行 L1 + 1 条空 `when_to_use`），只证明链路可用，不代表长期配额/稳定性。
 5. **正式 `%ProgramData%\data` 留有验收运行时数据**（见上），如要求与验收前完全一致需手动清理这些运行时文件（保留 `registry\`+`index\` 即 131:131）。
-6. L2 遗留未变：Ollama 未实装（`semantic ready` 打开 vectors.db 成功但 `docs=0 dim=0`，无 embedding 服务）；22 个非 core 工具仅清单/DryRun。
+6. L2 遗留未变：Ollama 未实装（`semantic ready` 打开 vectors.db 成功但 `docs=0 dim=0`，无 embedding 服务）；22 个非 core 工具仅清单/DryRun。→ **已在 §11（阶段 B）关闭**。
+
+## 11. L3 收尾验收（阶段 B：验收项 5 —— L2 遗留）
+
+> 2026-12-16 17:20–18:55；分支 `feat/windows-native`（仅本地提交，未 push、未动 `main`、未重启）。
+> 结论：**Ollama 安装 / pull / `/api/embed` / 语义记忆召回 / 计划任务 = PASS（真重启自启 SKIP）**；
+> **39 工具：PASS 38 / FAIL 0 / SKIP 1（lightpanda，Windows 无官方二进制）**；本机无 winget/scoop/choco。
+> 实装逐项明细见 `install/TOOLS-WINDOWS.md` §3（本机验证状态表）。
+
+### 11.1 验收项 5-A：Windows 版 Ollama + qwen3-embedding:0.6b + 语义记忆召回
+
+| 步骤 | 结果 | 证据（命令 + 关键输出） |
+| --- | --- | --- |
+| `install-ollama.ps1 -DryRun` | PASS | `DryRun: 已安装 ollama（…\Programs\Ollama\ollama.exe），将执行 pull qwen3-embedding:0.6b` / `将创建计划任务 sa007-ollama（ONSTART / RU SYSTEM）` / `将把 ollama.exe 所在目录幂等写入 Machine PATH` / `[ollama RESULT] DRYRUN` |
+| 安装 Ollama | PASS | 官方安装器 `https://ollama.com/download/OllamaSetup.exe` 307 重定向到 GitHub release `v0.40.22/OllamaSetup.exe`（**2,044,830,112 B**；单连接仅 30–90KB/s，GitHub 直连间歇超时）。用 `curl.exe` 24 连接 8MB Range 分段 + 续传（`.parts` 断点目录，镜像 `ghfile.geekertao.top` / `gh-proxy.com` 回退）下完：首轮 129/244 块后直连中断，换可续传脚本续完余下 115 块，最终 `size=2044830112`（本段 1032s，均速 1934KB/s）。`OllamaSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` 静默安装 → `%LOCALAPPDATA%\Programs\Ollama\ollama.exe`（41.4MB）+ `ollama app.exe`；`ollama --version` → `ollama version is 0.40.22` |
+| `install-ollama.ps1` 实跑 | PASS | exit 0：`[ollama OK] 已把 Ollama 目录写入 Machine PATH：C:\Users\Administrator\AppData\Local\Programs\Ollama` → `服务未监听，后台启动 ollama serve ...` → `[ollama OK] 服务可达：http://127.0.0.1:11434` → `ollama pull qwen3-embedding:0.6b` → `[ollama OK] 已创建计划任务 sa007-ollama（ONSTART / SYSTEM，无登录也运行）` → `[ollama RESULT] OK：model=qwen3-embedding:0.6b embeddings=1 dim=1024 url=http://127.0.0.1:11434`。脚本同时写 Machine 级 `OLLAMA_MODELS=C:\ProgramData\super-agent\ollama-models`（模型落盘 `models\manifests` + `blobs\sha256-06507c7b…`，639,150,858 B） |
+| `ollama pull` / `list` / `show` | PASS | `ollama list` → `qwen3-embedding:0.6b  ac6da0dfba84  639 MB`；`/api/tags` → `name=qwen3-embedding:0.6b, size=639150858, digest=ac6da0dfba84…, details.format=gguf, family=qwen3, parameter_size=595.78M, quantization_level=Q8_0, embedding_length=1024, capabilities=[tools,thinking,embedding]`；`ollama show qwen3-embedding:0.6b` → `architecture qwen3 / parameters 595.78M / context length 32768 / embedding length 1024 / quantization Q8_0 / Capabilities: tools, thinking, embedding` |
+| `/api/embed` | PASS | POST `http://127.0.0.1:11434/api/embed` body `{"model":"qwen3-embedding:0.6b","input":"测试句子"}` → HTTP 200（4.4s，首次加载模型），响应 12,890 B：`embeddings=1 dim=1024 nonzero=1024 first3=-0.019158347,-0.088112175,-0.013519129`；`install-ollama.ps1` 自检同样 `embeddings=1 dim=1024`（连续两次实跑一致） |
+| 语义记忆召回（真实代码路径） | PASS | ① 新增 live 测试 `internal/memory/semantic_live_test.go::TestLiveSemanticRecall`（默认 skip；`SA007_LIVE_OLLAMA=1` 才跑，本机实跑 **PASS** 0.13s）：temp 目录写 4 篇 Wiki（向量检索 / 无头浏览器抓取 / 差旅报销 / 午夜巡检）→ `Rebuild` 4/4 → `Dim()==1024` → 问句 `如何度量两段表述的含义是否相同`（测试内用 `score(doc, keywords(q))` 断言 4 篇全为 0，即**零词法重叠**）→ `Recall` 首位 `wiki/concepts/向量检索`，`Search` 首位同源且相似度 ≥ `SemanticMinSim(0.30)`。② 隔离数据目录（`…\_sa007-dl\memacc\data`，未碰 `%ProgramData%`）：`super-agent.exe index-memory --data-dir <iso>` → `semantic rebuild: 已向量化 4/4 篇` / `index-memory done: 本次向量化 4 篇，库内共 4 篇，模型 qwen3-embedding:0.6b`；增量为 0 时第二次 → `本次向量化 0 篇，库内共 4 篇`；`recall-check.exe <iso>\memory "如何度量两段表述的含义是否相同"` → `semantic: model=qwen3-embedding:0.6b docs=4 dim=1024` / `query="…" err=<nil> hits=1` / `[wiki/concepts/向量检索] score=24 text=把陈述句编码为高维浮点数组…`（24 = `int(0.42*100)*60/100`，纯语义分）；对照词法查询 `"差旅发票报销"` → `[wiki/entities/差旅报销] score=84` |
+| 计划任务 sa007-ollama | PASS | `schtasks /Query /TN sa007-ollama /V /FO LIST` → `TaskName: \sa007-ollama / Status: Ready / Task To Run: "C:\ProgramData\super-agent\bin\ollama-serve.cmd" / Run As User: SYSTEM / Schedule Type: At system start up / Logon Mode: Interactive/Background`；wrapper 内容：`set "OLLAMA_HOST=127.0.0.1:11434"` + `set "OLLAMA_MODELS=C:\ProgramData\super-agent\ollama-models"` + `"C:\Users\Administrator\AppData\Local\Programs\Ollama\ollama.exe" serve`。进程：`ollama`（PID 13016，`ollama serve`）在跑；`127.0.0.1:11434` 可达 |
+| 真重启自启 | **SKIP** | 无盘还原系统，不重启（红线）；等效证据 = 任务 `Schedule Type: At system start up` + `Run As User: SYSTEM` + `Status: Ready`，且 wrapper 用绝对路径、`OLLAMA_MODELS` 已落 Machine 环境变量 |
+
+**`-Uninstall` / 清理口径（按脚本行为记录，本轮未执行——Ollama 为正式交付物）**：`install-ollama.ps1` 没有 `-Uninstall` 参数
+（只有 `-DryRun` / `-SkipAutostart`）。要卸载等价于：`schtasks /Delete /TN sa007-ollama /F` →
+删除 `C:\ProgramData\super-agent\bin\ollama-serve.cmd` → 运行 Ollama 自带卸载器
+`%LOCALAPPDATA%\Programs\Ollama\unins000.exe /VERYSILENT` → 视需要删除 `%ProgramData%\super-agent\ollama-models`、
+清掉 Machine `OLLAMA_MODELS` 与 Machine PATH 里的 Ollama 目录（安装器写的 User PATH 项也要手动删）。
+
+**判定口径的一处坑（非 bug，已写进 live 测试注释）**：最初用的问句 `两段文字意思相近可以用什么办法自动分辨`
+在两处进了词法一路——「可以」被 Playwright 页的「可以驱动浏览器」命中（词法归一化 40 分），加语义 18 分后以 58 分
+反超「向量检索」的 27 分。`Recall` 按设计就是「词法 0–40 + 语义 0–60 同源相加取前 3」，这正说明两路合并在工作；
+换用零词法重叠的问句后 `hits=1 [wiki/concepts/向量检索] score=24`，才是纯语义证据。调试时还核对过：
+DB 内存向量与 `/api/embed` 新算的查询向量余弦 = 0.4198（向量检索）> 0.2019 / 0.1869 / 0.1266，与 Go `Search` 输出一致。
+
+### 11.2 验收项 5-B：剩余非 core 工具实装与验证（PASS 38 / FAIL 0 / SKIP 1）
+
+起点（`-Tools all -DryRun`）：39 工具里 present 15（curl/git/python3/node/uv/codegraph/bandit/rg/4 个种子/edge-tts/jq/npm），
+unavailable 1（lightpanda），其余 23 项 dryrun。逐项实装后，最终 `install-007.ps1 -Tools all`（含 Ollama 接入）**exit 0，81.9s**：
+
+```text
+ 汇总
+ ok                     4      （super-agent.exe、seed-data、chrome-nosandbox、ollama）
+ present                38     （.env + 37 工具，全部“已安装，自检通过”）
+ unavailable            1      （lightpanda）
+[RESULT] DONE（43 项记录，0 项需关注）
+```
+
+**39 工具统计：PASS 38 / FAIL 0 / SKIP 1**。逐项版本/验证输出见 `install/TOOLS-WINDOWS.md` §3；要点：
+
+- 新装（23 项，全部 PASS）：agent-reach、playwright、scrapling、httpx、yt-dlp、gh、camoufox、chrome-nosandbox、rea、
+  semgrep、ast-grep、trivy、gitleaks、pip-audit、hyperframes、yarn、java、pandoc、ffmpeg、tesseract、magick、mpv、ghidra。
+- 原本已装（15 项保持 present）：curl、git、python3、node、npm、uv、rg、bandit、edge-tts、jq、4 个私密种子（claude-seo /
+  geo-seo-aeo / content-scorers / impeccable）。**codegraph**：L2 时既有的 1.6.7 在批量 `npm install -g` 重排全局树后丢失，
+  本轮按清单钉死版本 `@colbymchenry/codegraph@1.6.2` 与其余 4 个 npm 包**同一条命令**重装，`codegraph --version` → `1.6.2`。
+- **lightpanda — SKIP**：无 Windows 官方二进制（manifest `method=unavailable`，registry 探针在 Windows 上失败、watchdog 标 broken）。
+- 下载现实性处理（本机无 winget/scoop/choco；GitHub 直连 30–90KB/s 且间歇 000）：
+  - 自写 `curl.exe` 多连接 Range 分段 + 断点续传（`.parts` 目录逐块校验字节数，轮次重试，镜像回退 `ghfile.geekertao.top` /
+    `gh-proxy.com`）；小文件失败自动换轮。gh 15.2MB 首轮 478s（31KB/s，直连），随后走镜像明显变快。
+  - 各下载实测：jdk25.zip 141,295,462 B / 170s（813KB/s）；trivy 53,886,844 B / 249s；ghidra 569,712,708 B / 724s（769KB/s）；
+    ghidra 解压 23.8s；pandoc 22,860,750 B / 290s；gitleaks 8,438,883 B / 45s；ast-grep 16,249,102 B；mpv 34,578,079 B / 151s；
+    tesseract 50,175,248 B / 132s；magick 12,325,936 B / 201s（8 连接 2MB 分块，`download.imagemagick.org` 单连接仅 8KB/s）；
+    ffmpeg 第一来源 gyan.dev 16 连接实测仅 ~50KB/s（25 分钟上限内只到 ~65/119MB，**未完成**）→ 改用 BtbN
+    `ffmpeg-master-latest-win64-gpl.zip`（205,726,803 B，经 `ghfile.geekertao.top` 564s，356KB/s）；
+    playwright 浏览器 node 下载器停在 `0% of 197.5 MiB` ~5 分钟无字节 → 杀掉，改用 curl 分段下 4 个包
+    （chromium.zip 207,073,013 B / 346s、headless.zip 123,826,519 B / 367s、ffmpeg.zip 1,663,577 B、winldd.zip 128,684 B）
+    解压到 `%LOCALAPPDATA%\ms-playwright\{chromium-1248, chromium_headless_shell-1248, ffmpeg-1013, winldd-1007}` 并写
+    `INSTALLATION_COMPLETE` 标记 → 之后 `npx playwright install chromium` exit 0（识别为已装），node 实测
+    `chromium.launch()` 出 `pw-ok`（JS 执行后 `pw-ok-js`），`executablePath` = `…\chromium-1248\chrome-win64\chrome.exe`。
+  - 解压：zip 用系统 `tar.exe`；7z（ImageMagick/mpv）系统 `tar.exe` 报 `LZMA codec is unsupported`，用 `7zr.exe`
+    （7-Zip 26.04，602KB，仅临时下载目录里的解压工具，不在 39 清单）。ImageMagick portable 7z → `C:\tools\magick`；
+    mpv shinchiro 20261210 → `C:\tools\mpv`。
+  - tesseract：digi.bib.uni-mannheim.de 对本站 403、无 winget → 用 GitHub `UB-Mannheim/tesseract` release
+    `v5.4.0.20240606` 的安装器 `/S` 静默安装（`/D=C:\tools\tesseract` 未生效，落在默认 `C:\Program Files\Tesseract-OCR`），
+    已加 Machine PATH；`tesseract --version` → `tesseract v5.4.0.20240606 / leptonica-1.84.1`。
+- 适配修复（本轮改动，均已回归）：
+  1. **httpx CLI 在中文 Windows 崩**：`uv tool install httpx[cli]==0.28.1` 后 `httpx --help` 走 piped stdout（GBK）
+     打印 `🦋` 抛 `UnicodeEncodeError: 'gbk' codec can't encode character '\U0001f98b'` → exit 1，安装脚本自检失败。
+     修：`install-007.ps1` 顶部 `$env:PYTHONUTF8='1'`（DryRun 自检也生效）+ `Set-EnvVar 'PYTHONUTF8' '1'` 落 Machine；
+     `httpx --help` 正常输出 `HTTPX 🦋 …`；`TOOLS-WINDOWS.md` 第 5 行注明。
+  2. **camoufox 验证命令错**：上游 CLI 只有子命令 `version`（`camoufox --version` 打 Usage、exit 2）→ `windows-tools.json`
+     与 `TOOLS-WINDOWS.md` 的 verify 改为 `camoufox version`（输出 `Camoufox v0.5.9 / Playwright v1.62.0`）。
+  3. **ghidra shim 不支持 `--version`**：`analyzeHeadless.bat` 遇 `--version` 直接 Usage、exit 255（verify 失败，
+     状态 `installed-unverified`）→ `install-007.ps1` 生成 `ghidra.cmd` 时对 `--version` / `-version` 特判：从
+     `<ghidra>\Ghidra\application.properties` 的 `application.version=` 读出版本并打印 `Ghidra 12.2`、exit 0；
+     其它参数原样 `call analyzeHeadless.bat %*`。实测 `ghidra.cmd <tmp> TestProj -import C:\Windows\System32\hostname.exe -noanalysis`
+     → `REPORT: Import succeeded (HeadlessAnalyzer)`（24s，JDK 25 生效）。
+  4. **`install-ollama.ps1` 补 Machine PATH**：Ollama 安装器只写 User PATH；脚本在管理员下幂等把 `ollama.exe`
+     目录写进 Machine PATH（`where.exe ollama` 在仅 Machine PATH 的新进程可解析），DryRun 增加对应提示行。
+  5. **npm -g 全局树重排**：在 node 目录（`npm prefix` = `C:\tools\node\node-v22.23.4-win-x64`，npm 无 package.json）
+     `npm install -g` 会重建整棵全局树；分次安装曾让既有 `codegraph 1.6.7` 消失（`node_modules` 只剩 npm/corepack+新装 4 项）。
+     处理：把 5 个 npm 包放进**同一条** `npm install -g`（registry 用 `https://registry.npmmirror.com`）重装 →
+     `playwright 1.64.1 / rea 6.8.0 / hyperframes 0.9.63 / yarn 1.22.22 / codegraph 1.6.2` 全部 `--version` 通过。
+     以后批量更新 npm 工具须一次带上全部 5 个。
+- PATH 核对（新进程、仅 Machine PATH）：`where.exe ollama/super-agent/python3/node/npm/uv/git/go/gh/playwright/codegraph/rea/
+  hyperframes/yarn/java/pandoc/ffmpeg/tesseract/magick/mpv/ghidra/trivy/gitleaks/ast-grep/yt-dlp/rg/jq` 全部命中；
+  `%ProgramData%\super-agent\.env` sha256 仍为 `5835BAA2214BA66A684BEF411D14C8B321CEB3833396953ED1E4EA471762E97C`（未改密钥）；
+  数据种子 `131:131`、`.env` 未覆盖。
+- **未装/未覆盖**：无 FAIL；唯一 SKIP = lightpanda（无 Windows 官方二进制）。ghidra 走 `analyzeHeadless` 验证（GUI 未验）；
+  camoufox 未下载其浏览器（`camoufox fetch` 未执行，CLI `version` 已通过）；ffmpeg 实际来源为 BtbN 构建（版本随源，
+  manifest 的 `url` 仍指向 gyan.dev —— 本机实测其限速，仅作记录，未改清单 URL）。
+
+### 11.3 最终验证、清理确认与剩余风险
+
+#### 1) 最终验证（收尾后重跑，含本轮 3 处脚本修复 + 1 个新测试）
+
+| 命令 | 结果 |
+| --- | --- |
+| `go build ./...`（windows/amd64） | exit 0（27.9s） |
+| `go build -o .\bin\super-agent.exe .\cmd\super-agent` | exit 0（7.8s） |
+| `go vet ./...` | exit 0（18.7s） |
+| `GOOS=linux go build ./...` | exit 0（18.6s） |
+| `go test ./... -count=1` | exit 0（40.3s），23 个有测试包全 `ok`、**0 FAIL**；`TestLiveSemanticRecall` 未设 `SA007_LIVE_OLLAMA` 时 SKIP（设 `=1` 实跑 PASS） |
+| `verify-windows.ps1`（PS 5.1） | exit 0（159.1s），**总计 24 项，PASS 24，FAIL 0**，`[VERIFY RESULT] PASS` |
+
+#### 2) 提交（仅本地，未 push、未动 `main`）
+
+```text
+<this>  docs(l3): acceptance — remaining tools installed/verified
+<prev>  docs(l3): acceptance — ollama installed and semantic recall verified
+<prev>  fix(install): windows tool shims + PYTHONUTF8 + live semantic test
+```
+
+改动文件：`install/install-007.ps1`（PYTHONUTF8、ghidra shim）、`install/install-ollama.ps1`（Machine PATH）、
+`install/windows-tools.json`（camoufox verify）、`install/TOOLS-WINDOWS.md`（§2 补充 + §3 本机验证状态 39 行）、
+`internal/memory/semantic_live_test.go`（新增，默认 skip）、`STATUS.md`、`L3-REPORT.md`。未改 Go 业务逻辑。
+
+#### 3) 残留清理确认
+
+```text
+临时下载目录 C:\Users\Administrator\Desktop\pojia007\_sa007-dl（OllamaSetup.exe 2.04GB、分段 .parts、
+  ghidra.zip 570MB、jdk/ffmpeg/trivy 等安装包、7zr.exe、memacc 隔离数据、ghidra-proj 工程、全部日志）→ 已整体删除
+$env:TEMP 下本轮测试物（pdl-test / imtest / btbn-test / cn-out / embed-*.json / *.py 等）→ 已删除
+临时进程/下载器（python/cURL 下载子进程、chrome-nosandbox 挂起的 headless chrome、npm/node 安装进程）→ 0
+保留交付物：Ollama 0.40.22（%LOCALAPPDATA%\Programs\Ollama）+ 模型 qwen3-embedding:0.6b（%ProgramData%\super-agent\ollama-models）
+  + 计划任务 sa007-ollama + wrapper C:\ProgramData\super-agent\bin\ollama-serve.cmd + ollama serve 进程（127.0.0.1:11434）
+  + C:\tools\* 全部工具 + C:\sa007\bin shim（chrome-nosandbox.cmd / ghidra.cmd / python3.cmd）+ Machine PATH + PYTHONUTF8=1
+  + %LOCALAPPDATA%\ms-playwright\chromium-1248 等 4 个浏览器目录
+```
+
+#### 4) 剩余风险
+
+1. **真重启自启未实测**：`sa007-ollama` 的 ONSTART/SYSTEM 仅 `schtasks /Query` 核对，未重启（无盘还原系统）；重启后
+   `ollama serve` 以 SYSTEM 身份读 `OLLAMA_MODELS=C:\ProgramData\super-agent\ollama-models` 是否可访问需在持久化 VM 复核。
+2. **Ollama 常驻内存占用**：`ollama serve` 常驻并首次 embed 后持有模型（639MB Q8_0，加载后数 GB 级）；内存紧张的机器需评估。
+3. **ffmpeg 来源偏差**：manifest `url` 指向 gyan.dev essentials（本机限速到 ~50KB/s 未下完）；实际装的是 BtbN
+   `master-latest-win64-gpl`（ffmpeg N-129999，2026-12-15）。若要求与清单来源一致，可在网络好时改用 gyan.dev / winget 重装。
+4. **codegraph 版本 1.6.7 → 1.6.2**：L2 既有 1.6.7 被 npm 全局树重排移除，按清单钉死版本重装 1.6.2；功能回归只做了
+   `--version`。npm 全局树重排风险见 §11.2 第 5 条。
+5. **playwright 浏览器为手工解压**：`%LOCALAPPDATA%\ms-playwright\*` 目录 + `INSTALLATION_COMPLETE` 标记由本轮手工写入，
+   `npx playwright install chromium` 已识别（exit 0），node 实测可启动；后续 `npx playwright install --force` 若走它自己的
+   下载器（本机曾卡 0%）需注意。
+6. **tesseract 装在默认 `C:\Program Files\Tesseract-OCR`**（`/D=` 未生效），非 `C:\tools\...`；已加 Machine PATH。
+7. **ghidra 仅验证 headless 导入**（`-noanalysis`），未验 GUI 与完整分析；`ghidra.cmd` 会把所有参数转发给 `analyzeHeadless.bat`。
