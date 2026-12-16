@@ -38,7 +38,16 @@
 - 崩溃自动重启动作的实际触发（已用 `sc qfailure` 确认 4 条 RESTART 动作已写入；未真杀服务进程等 5s 重启）。
 - `ubuntu-latest` 矩阵腿只在本地配置（本机无法跑 Linux 测试运行器，需首次 CI 跑绿确认；`GOOS=linux go build ./...` 本地 exit 0）。
 - Ollama 真机安装/拉模型（同 L2，仅 DryRun + mock HTTP 单测）；22 个非 core 工具实装（同 L2 仅清单 + DryRun）；`lightpanda` 无 Windows 官方二进制。
-- 真实 `%ProgramData%\super-agent\` 的正式服务注册与任务注册（本轮全部在隔离目录 `C:\sa007-l3-test` 用临时服务名/任务前缀试验，真实 `.env`/`data` 未读未改）。
+- 真实 `%ProgramData%\super-agent\` 的正式服务注册与任务注册（本轮全部在隔离目录 `C:\sa007-l3-test` 用临时服务名/任务前缀试验，真实 `.env`/`data` 未读未改）。→ **已在 L3 收尾验收（§10）于正式 `%ProgramData%` 路径补验**。
+
+### L3 收尾验收（阶段 A：正式 `%ProgramData%` 路径，见 `L3-REPORT.md` §10）
+
+| 验收项 | 结果 | 证据摘要（命令 + 关键输出，密钥只记键名） |
+| --- | --- | --- |
+| 1 服务化 | **PASS**（真重启自启 **SKIP**） | 合入本地 `PROMPT_KEY`/`DEEPSEEK_API_KEY` 到 `%ProgramData%\super-agent\.env`（26 个键行，sha256 `5835BAA2…E97C`；其余模板键未动）→ `install-service.ps1 -InstallDir <repo>`：`sc qc` = `START_TYPE : 2 AUTO_START (DELAYED)`、`SERVICE_START_NAME : LocalSystem`、binPath `"...\bin\super-agent.exe" svc --name super-agent --data-dir C:\ProgramData\super-agent\data`；`sc qfailure` = `RESET_PERIOD 86400` + `RESTART` 5000/5000/5000/60000 ms → PID 18672 存活、`127.0.0.1:6262` LISTEN、`GET /` 200、`GET /sessions` 200、`logs\super-agent.log` 正常写入（46KB）→ `Stop-Process -Id 18672 -Force` 后 **5.2s** SCM 拉起新 PID 14444（`sc query` STATE=RUNNING）、**6.24s** `GET /` 200、日志 17:01:01 重启启动记录 → `uninstall-service.ps1`：`sc query` 1060、进程 0、端口 0（6 个任务仍在，脚本按设计只删服务）→ `install-tasks.ps1 -Uninstall`：任务 0、wrapper 0、`.env` 开关行移除 → 重装 `install-service.ps1 -InstallDir <repo>`：started=running（PID 15780@17:03:03）、`GET /`+`/sessions` 200 → 最终 `uninstall-service.ps1`：`sc query` 1060、进程 0、端口 0、`HKLM:\...\Services\super-agent` 不存在。**真重启自启：SKIP**（无盘还原系统，重启即还原；等效证据 = `AUTO_START (DELAYED)` + 杀进程后 SCM 拉起） |
+| 2 计划任务 | **PASS** | `install-tasks.ps1 -InstallDir <repo> -WrapperDir C:\sa007-l3-acc\wrappers -WorkDir <repo>` 注册 6 任务（RU=SYSTEM，Task To Run=`C:\sa007-l3-acc\wrappers\sa007-*.cmd`）：backup 每日 03:30 / refine 04:00 / registry-sync 04:10 / selfevolve 04:30、heartbeat/watchdog 每 5 分钟；逐个 `schtasks /Run` 全部 `Last Result: 0`：backup → `backups\ledger-2026-12-16.db`(98304B) + `backup_last=2026-12-16`；heartbeat → `heartbeat.json` `gateway_ok=true` `ts=2026-12-16T17:02:09+08:00` `pid=264` `listen=127.0.0.1:6262`；watchdog → 日志 `watchdog-run: timeout=0 recovered=0`；selfevolve → 日志 `selfevolve review 2026-12-16: 无信号，未调模型` / `处理 0 个缺口` / `selfevolve-run done shadow=false`；refine → `refine 2026-12-15: 当天无 L1 日志，跳过` `lines=0 written=0 skipped=true`；registry-sync → `updated=0` `处理 0 条`（131 条均已有 `when_to_use`）。**防双跑**：`install-tasks.ps1` 写入 `SUPER_AGENT_EXTERNAL_SCHEDULER=1` → `Restart-Service super-agent` 后日志含 `scheduler: external Task Scheduler mode (SUPER_AGENT_EXTERNAL_SCHEDULER=1); in-process daily loops disabled` + 4 条 `registry-sync/refine/self-evolve/backup loop disabled: external scheduler enabled`；**默认行为**（未设开关的首启，17:00:41 日志）为 `refine loop started` / `self-evolve loop started` / `backup loop started`（+ `TestExternalSchedulerEnabled` 单测通过）。`-Uninstall` 后任务 0、wrapper 0、`.env` 开关行移除（哈希回到 `5835BAA2…E97C`） |
+| 3 升级回滚 | 见 §10.3 | |
+| 4 真实模型调用 | 见 §10.4 | |
 
 ## L2 阶段状态（详见 `L2-REPORT.md`）
 

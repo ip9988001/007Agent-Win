@@ -447,3 +447,142 @@ C:\sa007-l3-test exists: False（隔离目录、回滚包、临时 .env、隔离
 5. `-RestoreData` 的 data 还原分支未在实跑中触发（仅代码路径 + DryRun 提示；默认回滚边界为只回滚 exe，SQLite 迁移 `ALTER TABLE ADD COLUMN` 兼容旧 exe）。
 6. L2 遗留未变：Ollama 真机安装/拉模型（仅 DryRun + mock HTTP 单测）；22 个非 core 工具实装（仅清单 + DryRun）；`lightpanda` 无 Windows 官方二进制。
 7. 正式 `%ProgramData%\super-agent\` 的服务/任务注册未做（本轮全部隔离目录 + 临时名，真实 `.env`/`data` 未读未改）；正式部署时按 README“Windows 原生部署”四步执行，并先填好 `.env` 的 `PROMPT_KEY`（否则服务启动 fatal，SCM 会按恢复动作重启刷日志——与 Linux systemd `Restart=always` 行为一致）。
+
+---
+
+## 10. L3 收尾验收（阶段 A：验收项 1–4）
+
+> 环境：Windows Server（amd64）管理员会话；`PATH` 前置 `C:\tools\go\bin;C:\tools\PortableGit\cmd`、`GOFLAGS=-mod=readonly`；仓库 `<repo>` = `C:\Users\Administrator\Desktop\POJIA\ip9988001-super-agent-007-4e0276a8ad30150dba0b3c54e6878826d79729ad`；分支 `feat/windows-native`，起点 HEAD `c724dab`。
+> 红线遵守：未 push、未动 `main`、未重启机器；**密钥值全程未打印/未提交**（只引用键名，`.env` 只输出键名与长度）；仓库内文件未改（文档除外）。
+> 先重新构建：`go build -o .\bin\super-agent.exe .\cmd\super-agent` → exit 0（`bin\super-agent.exe` 19731456 B，2026/12/16 17:00:12）。
+
+### 10.1 验收项 1：服务化真实验收（正式 `%ProgramData%` 路径）— **PASS**；真重启自启 **SKIP**
+
+#### 1) 脚本参数与行为（读 `install/install-service.ps1` / `uninstall-service.ps1`）
+
+- `install-service.ps1` 参数：`-ServiceName`（默认 `super-agent`）、`-InstallDir`（默认 `C:\sa007`）、`-ExePath`（默认 `<InstallDir>\bin\super-agent.exe`）、`-DataDir`（默认 `%ProgramData%\super-agent\data`）、`-EnvFile`（默认 `%ProgramData%\super-agent\.env`）、`-Listen`、`-ServiceAccount`（默认 `LocalSystem`）、`-ServicePassword`、`-ExternalScheduler`、`-NoStart`、`-FailureResetSeconds`(86400)、`-FailureActions`、`-DryRun`、`-Uninstall`。
+- 行为：`sc create <name> binPath= "\"<exe>\" svc --name <name> --data-dir \"<data>\" [--listen ...]" start= delayed-auto DisplayName= "007 super-agent" obj= LocalSystem` → `sc failure ... reset= 86400 actions= restart/5000/restart/5000/restart/5000/restart/60000` → `sc failureflag 1` → 写服务专属 `Environment`（`SUPER_AGENT_ENV` / `SUPER_AGENT_ENV_FILE` / `PATH`（机器级 + System32）/ `SUPER_AGENT_SHELL` / `SUPER_AGENT_BASH`，`-ExternalScheduler` 时追加 `SUPER_AGENT_EXTERNAL_SCHEDULER=1`）→ `sc start` 并轮询 `STATE=RUNNING`（30s）→ 打印 `sc qc` / `sc qfailure`。已存在则停→删→等注册表键消失→重建（幂等）。`-Uninstall`：停（等 STOPPED 30s）→ `sc delete` → 等 `sc query` 返回 1060。
+- `uninstall-service.ps1` 只转调 `install-service.ps1 -ServiceName <名> -Uninstall`，**不删计划任务、不删 exe/data/.env**（脚本注释明示，任务用 `install-tasks.ps1 -Uninstall` 清）。
+
+#### 2) 正式 `.env` 合入本地密钥（只记键名，不打印值）
+
+- 原位：`%ProgramData%\super-agent\.env`（L2 安装器生成的模板，缺 `PROMPT_KEY`、`DEEPSEEK_API_KEY` 为占位值）。原模板备份到 `C:\sa007-l3-acc\progdata-env.template.bak`（仅占位值，收尾已删）。
+- 用脚本把仓库根 `.env` 的 `PROMPT_KEY`(len 64)、`DEEPSEEK_API_KEY`(len 35) 静默写入 ProgramData `.env` 对应行/追加行；**其它 24 个模板键未改**（`WORKER_MODEL=deepseek-flash`、`DATA_DIR=C:\ProgramData\super-agent\data`、`LISTEN_ADDR=127.0.0.1:6262`、`MODE=unrestricted`、`SHADOW_MODE=0`、`BACKUP_ENABLED=0`、`ADVISOR_MODE=off` 等保持模板值）。
+- 合入后：26 个键行；sha256 `5835BAA2214BA66A684BEF411D14C8B321CEB3833396953ED1E4EA471762E97C`。`%ProgramData%` 不在仓库内，git 不跟踪。
+
+```text
+repo keys loaded: DEEPSEEK_API_KEY,PROMPT_KEY lens: DEEPSEEK_API_KEY=35 PROMPT_KEY=64
+merged. key lines now:
+PROMPT_KEY=<len 64>
+DEEPSEEK_API_KEY=<len 35>
+5835BAA2214BA66A684BEF411D14C8B321CEB3833396953ED1E4EA471762E97C
+```
+
+- **配置选择与副作用说明**：保持模板的 `MODE=unrestricted`、`SHADOW_MODE=0`（未开影子：`refine-run` 在影子模式下直接 fatal 拒绝精炼，且服务需真实可用）——`LISTEN_ADDR=127.0.0.1:6262` 仅回环监听、验收过程**没有发任何 `/wake`**，启动路径不调模型（日志 `llm ready: model=deepseek-flash (key found, value never logged)` 后无外呼）；`BACKUP_ENABLED=0`（日志 `memory backup disabled (default off)`）；注册计划任务后 `.env` 写入 `SUPER_AGENT_EXTERNAL_SCHEDULER=1`，进程内 4 个每日循环全部关闭，仅每日 03:30/04:00/04:10/04:30 才可能外呼。因此服务常驻期间无模型调用、无线上业务副作用。
+
+#### 3) DryRun + 正式注册启动
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-service.ps1 -InstallDir <repo> -DryRun
+# [service] DryRun: sc.exe create super-agent binPath= "...\bin\super-agent.exe" svc --name super-agent --data-dir "C:\ProgramData\super-agent\data" start= delayed-auto DisplayName= 007 super-agent obj= LocalSystem
+# [service] DryRun: sc.exe failure super-agent reset= 86400 actions= restart/5000/restart/5000/restart/5000/restart/60000
+# [service RESULT] DRYRUN   (exit 0)
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-service.ps1 -InstallDir <repo>
+# [service OK] sc create super-agent OK（start= delayed-auto, obj= LocalSystem）
+# [service OK] 崩溃恢复动作已设置：reset=86400s actions=restart/5000/restart/5000/restart/5000/restart/60000
+# [service OK] 服务 Environment 已写入（5 项；PATH 长度 336；GitBash=C:\tools\PortableGit\bin\bash.exe）
+# [service OK] 服务已启动：super-agent
+# [service] --- sc qc super-agent ---
+#         START_TYPE         : 2   AUTO_START  (DELAYED)
+#         BINARY_PATH_NAME   : ...\bin\super-agent.exe svc --name super-agent --data-dir C:\ProgramData\super-agent\data
+#         SERVICE_START_NAME : LocalSystem
+# [service] --- sc qfailure super-agent ---
+#         RESET_PERIOD (in seconds)    : 86400
+#         FAILURE_ACTIONS              : RESTART -- Delay = 5000 milliseconds. ×3
+#                                        RESTART -- Delay = 60000 milliseconds.
+# [service RESULT] OK（started=running）   (exit 0)
+```
+
+运行态核对（17:00:40 首启）：
+
+```text
+sc.exe query super-agent → STATE : 4 RUNNING
+Get-Process super-agent → Id 18672, StartTime 17:00:40, Path ...\bin\super-agent.exe
+Get-NetTCPConnection -LocalPort 6262 -State Listen → 127.0.0.1:6262 OwningProcess 18672
+curl.exe -sS -o NUL -w "%{http_code}" http://127.0.0.1:6262/          → 200
+curl.exe -sS -o NUL -w "%{http_code}" http://127.0.0.1:6262/sessions  → 200
+```
+
+`C:\ProgramData\super-agent\data\logs\super-agent.log`（L3 收尾结束 46244 B）关键行：
+
+```text
+2026/12/16 17:00:40 config ready: data_dir=C:\ProgramData\super-agent\data listen=127.0.0.1:6262 shadow=false env_file=C:\ProgramData\super-agent\.env
+2026/12/16 17:00:40 ledger ready: C:\ProgramData\super-agent\data\ledger.db
+2026/12/16 17:00:40 registry ready: 131 entries
+2026/12/16 17:00:41 llm ready: model=deepseek-flash (key found, value never logged)
+2026/12/16 17:00:41 gateway ready: listening 127.0.0.1:6262 (POST /wake), session=sa-20261216T090041Z-04a513
+```
+
+> `config: N keys from ... applied to process env` 行未出现在 17:00:40 这次启动（`ApplyEnvFile` 只补进程环境里尚不存在的键；服务 `Environment` 已由 SCM 提供 `SUPER_AGENT_ENV`/`SUPER_AGENT_ENV_FILE`/`PATH`/`SUPER_AGENT_SHELL`/`SUPER_AGENT_BASH`，`.env` 里其余键由 `config.Load()` 读取、`PROMPT_KEY`/`DEEPSEEK_API_KEY` 由 `ApplyEnvFile` 补入）。服务模式下日志 fanout 正常（不再 0 字节）。
+
+#### 4) 杀进程测 SCM 自动拉起（`sc failure` 恢复动作）
+
+```powershell
+$old = Get-Process super-agent | Select-Object -First 1          # old pid=18672 start=17:00:40.583
+$t0 = Get-Date; Stop-Process -Id $old.Id -Force                  # 模拟崩溃（非 Stop-Service）
+# 轮询新 PID / HTTP 200
+```
+
+```text
+old pid=18672 start=17:00:40.583
+restarted pid=14444 elapsed_to_process=5.2s start=17:01:01.250
+http_200_elapsed=6.24s code=200
+sc.exe query super-agent → STATE : 4 RUNNING
+Get-NetTCPConnection -LocalPort 6262 -State Listen → 127.0.0.1:6262 OwningProcess 14444
+日志（重启后的启动记录）：
+2026/12/16 17:01:01 config ready: data_dir=C:\ProgramData\super-agent\data listen=127.0.0.1:6262 shadow=false env_file=C:\ProgramData\super-agent\.env
+2026/12/16 17:01:01 registry ready: 131 entries
+2026/12/16 17:01:01 gateway ready: listening 127.0.0.1:6262 (POST /wake), session=sa-20261216T090101Z-bf89d2
+2026/12/16 17:01:01 007-super-agent v0.1.0 starting... (native direct mode, no sandbox) shadow=false
+```
+
+> 结论：`Stop-Process -Force` 后 SCM 按 `restart/5000` 在 **5.2s** 拉起新进程（服务 `STATE=RUNNING`，非 `Start-Service`），**6.24s** WebUI 恢复 200，日志有重启后的完整启动记录。
+
+#### 5) 卸载 → 重装 → 最终卸载干净
+
+（6 个计划任务在验收项 2 注册，随后按顺序清理）
+
+```text
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\uninstall-service.ps1
+# [service OK] 服务 super-agent 已删除 / [service RESULT] UNINSTALLED   (exit 0)
+sc.exe query super-agent → OpenService FAILED 1060（服务不存在）
+processes: 0；listen 6262: 0；tasks still present: 6   ← uninstall-service 按设计不删任务
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-tasks.ps1 -WrapperDir C:\sa007-l3-acc\wrappers -Uninstall
+# [tasks OK] 已删除任务 sa007-backup/refine/selfevolve/registry-sync/heartbeat/watchdog
+# [tasks OK] 已从 C:\ProgramData\super-agent\.env 移除 SUPER_AGENT_EXTERNAL_SCHEDULER
+# [tasks RESULT] UNINSTALLED   (exit 0)
+tasks remaining: 0；wrappers remaining: 0；scheduler line in .env: 0；env key lines: PROMPT_KEY,DEEPSEEK_API_KEY
+→ ProgramData .env sha256 回到 5835BAA2…E97C（与合入后一致，说明开关行增删无残留）
+
+# 重装一次并确认启动正常（此时无 SUPER_AGENT_EXTERNAL_SCHEDULER → 进程内循环按默认启动）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-service.ps1 -InstallDir <repo>
+# [service RESULT] OK（started=running） / START_TYPE : 2 AUTO_START (DELAYED)
+process: 15780@17:03:03
+GET / -> 200；GET /sessions -> 200
+日志：2026/12/16 17:03:03 gateway ready: listening 127.0.0.1:6262 (POST /wake), session=sa-20261216T090303Z-d5be6c
+      2026/12/16 17:03:03 007-super-agent v0.1.0 starting... (native direct mode, no sandbox) shadow=false
+
+# 最终卸载（验收完清理）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\uninstall-service.ps1
+# [service OK] 服务 super-agent 已删除 / [service RESULT] UNINSTALLED   (exit 0)
+sc.exe query super-agent → OpenService FAILED 1060
+processes: 0；listen 6262: 0；tasks: 0；svc reg key exists: False
+```
+
+#### 6) 真重启自启 — **SKIP**
+
+- 原因：本机 C: 为无盘还原系统，重启会还原整机（仓库与验收环境丢失），按任务书一律标 SKIP，未做真机重启。
+- 等效证据：`sc qc` 的 `START_TYPE : 2 AUTO_START (DELAYED)` + 第 4 步杀进程后 SCM 按 `sc failure` 于 5.2s 拉起新 PID（同一套 SCM 恢复机制 / `LocalSystem` 账户 / `svc --name` 入口 / binPath 带 `--data-dir`，不依赖交互式登录会话）。
+- 残留风险：`delayed-auto` 在真实重启后是否需要登录/延迟窗口才进入 RUNNING，需持久化 Windows VM 或实机复核。
