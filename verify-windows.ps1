@@ -1,14 +1,18 @@
 ﻿#requires -Version 5.1
 <#
 .SYNOPSIS
-  verify-windows.ps1 —— 007 Windows 适配 L2 一键验收。
+  verify-windows.ps1 —— 007 Windows 适配 L2+L3 一键验收。
 
 .DESCRIPTION
   依次执行：
     1. 编译：windows/amd64 go build ./... + bin\super-agent.exe + go vet ./...；
        linux/amd64 go build ./...（确认 Linux 行为未被破坏）。
     2. 关键单测：internal/backup、registry、executor、winenv、memory、forge、llm、
-       registrysync（-FullTests 时跑 go test ./...）。
+       registrysync、winservice、schedule、heartbeat、selfevolve、watchdog、cmd/super-agent
+       （-FullTests 时跑 go test ./...）。
+    2.5 L3 检查（第 5 节）：install-service/uninstall-service/install-tasks/upgrade-rollback
+       脚本 -DryRun、task-plan 6 任务定义、health-gate 死端口 exit 3、upgrade SelfTest、
+       L3 新单测（全部只读/隔离临时路径，不注册服务、不建计划任务、不碰真实 .env）。
     3. 安装脚本 DryRun：install\install-007.ps1 -DryRun（PowerShell 5.1 -File）。
     4. 隔离实例冒烟：
        - 在 %TEMP% 建源码隔离副本（不修改仓库源码）；
@@ -100,7 +104,7 @@ function Read-SharedText {
 }
 
 Write-Host '============================================================'
-Write-Host ' 007 Windows L2 验收（verify-windows.ps1）'
+Write-Host ' 007 Windows L2+L3 验收（verify-windows.ps1）'
 Write-Host (" repo={0}  PS={1}" -f $Repo, $PSVersionTable.PSVersion.ToString())
 Write-Host '============================================================'
 
@@ -132,7 +136,7 @@ if (-not $SkipTests) {
   Write-Host '--- 2. 单测 ---'
   $go = (Get-Command go -ErrorAction SilentlyContinue | Select-Object -First 1).Source
   if ($go) {
-    $pkgs = @('./internal/backup', './internal/registry', './internal/executor', './internal/winenv', './internal/memory', './internal/forge', './internal/llm', './internal/registrysync')
+    $pkgs = @('./internal/backup', './internal/registry', './internal/executor', './internal/winenv', './internal/memory', './internal/forge', './internal/llm', './internal/registrysync', './internal/winservice', './internal/schedule', './internal/heartbeat', './internal/selfevolve', './internal/watchdog', './cmd/super-agent')
     if ($FullTests) { $pkgs = @('./...') }
     $r = Run-Native $go (@('test', '-count=1') + $pkgs) $Repo 1800
     $tail = (@($r.Out -split "`n") | Where-Object { $_ -match '^(ok|FAIL|---)' } | Select-Object -Last 14) -join ' | '
@@ -341,6 +345,110 @@ if (-not $SkipSmoke) {
       else { try { Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue } catch { } }
     }
   }
+}
+
+# ---------- 5. L3：服务化 / 计划任务 / 升级回滚（全部只读 / 隔离 DryRun） ----------
+if (-not $SkipDryRun) {
+  Write-Host '--- 5. L3 服务化 / 计划任务 / 升级回滚 ---'
+  $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  if (-not (Test-Path $ps)) { $ps = 'powershell.exe' }
+  $agentExe = Join-Path $Repo 'bin\super-agent.exe'
+  $l3Tmp = Join-Path $env:TEMP ('sa007-verify-l3-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
+  try {
+    if (-not (Test-Path $agentExe)) {
+      Add-Check 'L3 super-agent.exe 已构建' $false $agentExe
+    }
+
+    # 5.1 服务安装/卸载脚本 DryRun
+    $svcScript = Join-Path $Repo 'install\install-service.ps1'
+    $r = Run-Native $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $svcScript, '-DryRun') $Repo 120
+    $ok = ($r.Code -eq 0) -and ($r.Out -match '\[service RESULT\] DRYRUN') -and ($r.Out -match 'delayed-auto') -and ($r.Out -match 'sc\.exe failure')
+    Add-Check 'install-service.ps1 -DryRun (sc create/failure/delayed-auto)' $ok (@($r.Out -split "`n") | Where-Object { $_ -match 'DryRun: sc\.exe create|RESULT' } | Select-Object -First 2) -join ' | '
+    if (-not $ok) { Write-Host $r.Out; Write-Host $r.Err }
+
+    $usvcScript = Join-Path $Repo 'install\uninstall-service.ps1'
+    $r = Run-Native $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $usvcScript, '-DryRun') $Repo 120
+    $ok = ($r.Code -eq 0) -and ($r.Out -match '\[service RESULT\] DRYRUN') -and ($r.Out -match 'sc\.exe delete')
+    Add-Check 'uninstall-service.ps1 -DryRun (sc stop/delete)' $ok (@($r.Out -split "`n") | Where-Object { $_ -match 'DryRun: sc\.exe|RESULT' } | Select-Object -First 2) -join ' | '
+    if (-not $ok) { Write-Host $r.Out; Write-Host $r.Err }
+
+    # 5.2 task-plan：6 个任务、触发器时间、参数生成（internal/schedule 单测 + 真实 exe 冒烟）
+    if (Test-Path $agentExe) {
+      $r = Run-Native $agentExe @('task-plan', '--exe', 'C:\sa007\bin\super-agent.exe', '--data-dir', 'C:\ProgramData\super-agent\data', '--env-file', 'C:\ProgramData\super-agent\.env') $Repo 60
+      $planOk = $false; $planDetail = ($r.Err + ' ' + $r.Out).Trim()
+      if ($r.Code -eq 0 -and $r.Out) {
+        try {
+          $plan = $r.Out | ConvertFrom-Json
+          $tasks = @($plan.tasks)
+          $names = @($tasks | ForEach-Object { $_.name })
+          $bk = @($tasks | Where-Object { $_.name -eq 'sa007-backup' })
+          $rf = @($tasks | Where-Object { $_.name -eq 'sa007-refine' })
+          $se = @($tasks | Where-Object { $_.name -eq 'sa007-selfevolve' })
+          $hb = @($tasks | Where-Object { $_.name -eq 'sa007-heartbeat' })
+          $wd = @($tasks | Where-Object { $_.name -eq 'sa007-watchdog' })
+          $rs = @($tasks | Where-Object { $_.name -eq 'sa007-registry-sync' })
+          $allOk = ($tasks.Count -eq 6) -and $bk.Count -eq 1 -and $rf.Count -eq 1 -and $se.Count -eq 1 -and $hb.Count -eq 1 -and $wd.Count -eq 1 -and $rs.Count -eq 1
+          if ($allOk) {
+            $allOk = ($bk[0].trigger -eq 'DAILY' -and $bk[0].time -eq '03:30') -and
+                     ($rf[0].trigger -eq 'DAILY' -and $rf[0].time -eq '04:00') -and
+                     ($se[0].trigger -eq 'DAILY' -and $se[0].time -eq '04:30') -and
+                     ($rs[0].trigger -eq 'DAILY' -and $rs[0].time -eq '04:10') -and
+                     ($hb[0].trigger -eq 'MINUTE' -and $hb[0].every_minutes -eq 5) -and
+                     ($wd[0].trigger -eq 'MINUTE' -and $wd[0].every_minutes -eq 5) -and
+                     ($bk[0].wrapper_content -match 'ledger-backup') -and
+                     ($rf[0].wrapper_content -match 'refine-run') -and
+                     ($se[0].wrapper_content -match 'selfevolve-run') -and
+                     ($rs[0].wrapper_content -match 'registry-sync --missing') -and
+                     ($hb[0].wrapper_content -match 'heartbeat-run') -and
+                     ($wd[0].wrapper_content -match 'watchdog-run') -and
+                     ((@($bk[0].schtasks_args) -join ' ') -match '/SC DAILY /ST 03:30') -and
+                     ((@($hb[0].schtasks_args) -join ' ') -match '/SC MINUTE /MO 5')
+          }
+          $planOk = $allOk
+          $planDetail = ("tasks={0} [{1}]" -f $tasks.Count, ($names -join ','))
+        } catch { $planDetail = "JSON parse: $($_.Exception.Message)" }
+      }
+      Add-Check 'task-plan → 6 任务定义（backup/refine/selfevolve/registry-sync/heartbeat/watchdog）' $planOk $planDetail
+      if (-not $planOk) { Write-Host $r.Out; Write-Host $r.Err }
+
+      # 5.3 health-gate：死端口应快速返回 exit 3（不健康）
+      $r = Run-Native $agentExe @('health-gate', '--url', 'http://127.0.0.1:1', '--timeout', '1', '--interval', '200ms') $Repo 30
+      Add-Check 'health-gate 不可达 → exit 3（回滚判定不健康）' ($r.Code -eq 3) ("exit=$($r.Code)")
+    }
+
+    # 5.4 install-tasks.ps1 DryRun（隔离临时路径，不写盘）
+    $tasksScript = Join-Path $Repo 'install\install-tasks.ps1'
+    if (Test-Path $agentExe) {
+      $r = Run-Native $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tasksScript, '-DryRun', '-ExePath', $agentExe, '-DataDir', (Join-Path $l3Tmp 'data'), '-EnvFile', (Join-Path $l3Tmp 'l3.env'), '-WrapperDir', (Join-Path $l3Tmp 'tasks'), '-WorkDir', $l3Tmp) $Repo 120
+      $ok = ($r.Code -eq 0) -and ($r.Out -match '\[tasks RESULT\] DRYRUN（6 个任务）') -and ($r.Out -match 'sa007-backup') -and ($r.Out -match 'sa007-refine') -and ($r.Out -match 'sa007-selfevolve') -and ($r.Out -match 'sa007-heartbeat') -and ($r.Out -match 'sa007-watchdog') -and ($r.Out -match 'SUPER_AGENT_EXTERNAL_SCHEDULER=1')
+      Add-Check 'install-tasks.ps1 -DryRun (6 任务 + 外部调度开关)' $ok (@($r.Out -split "`n") | Where-Object { $_ -match 'RESULT|SUPER_AGENT_EXTERNAL_SCHEDULER' } | Select-Object -First 2) -join ' | '
+      if (-not $ok) { Write-Host $r.Out; Write-Host $r.Err }
+    }
+
+    # 5.5 upgrade-rollback.ps1 DryRun + SelfTest（健康失败→rollback 决策）
+    $upScript = Join-Path $Repo 'install\upgrade-rollback.ps1'
+    $r = Run-Native $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $upScript, '-DryRun', '-ServiceName', 'sa007-l3-dry', '-NewExe', $agentExe, '-DataDir', (Join-Path $l3Tmp 'data'), '-HealthUrl', 'http://127.0.0.1:1') $Repo 120
+    $ok = ($r.Code -eq 0) -and ($r.Out -match '\[upgrade RESULT\] DRYRUN') -and ($r.Out -match 'commit') -and ($r.Out -match 'rollback')
+    Add-Check 'upgrade-rollback.ps1 -DryRun (停服/备份/替换/健康门/回滚)' $ok (@($r.Out -split "`n") | Where-Object { $_ -match 'RESULT|DryRun: 5\)' } | Select-Object -First 2) -join ' | '
+    if (-not $ok) { Write-Host $r.Out; Write-Host $r.Err }
+
+    $r = Run-Native $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $upScript, '-SelfTest') $Repo 60
+    $ok = ($r.Code -eq 0) -and ($r.Out -match '\[upgrade RESULT\] SELFTEST_PASS') -and ($r.Out -match 'phase=new health_ok=False') -and ($r.Out -match 'phase=rollback health_ok=True')
+    Add-Check 'upgrade-rollback.ps1 -SelfTest（健康失败→rollback 决策）' $ok (@($r.Out -split "`n") | Where-Object { $_ -match 'SelfTest|RESULT' } | Select-Object -First 5) -join ' | '
+    if (-not $ok) { Write-Host $r.Out; Write-Host $r.Err }
+  } finally {
+    if (Test-Path $l3Tmp) { Remove-Item -Path $l3Tmp -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+
+  # 5.6 L3 新单测（服务生命周期 / 任务计划参数 / 心跳 / 回滚决策 / 一次性子命令）
+  $go = (Get-Command go -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+  if ($go) {
+    $l3pkgs = @('./internal/winservice', './internal/schedule', './internal/heartbeat', './internal/selfevolve', './internal/watchdog', './cmd/super-agent')
+    $r = Run-Native $go (@('test', '-count=1') + $l3pkgs) $Repo 1800
+    $tail = (@($r.Out -split "`n") | Where-Object { $_ -match '^(ok|FAIL|---)' } | Select-Object -Last 8) -join ' | '
+    Add-Check 'go test L3 新单测 -count=1 (winservice/schedule/heartbeat/selfevolve/watchdog/cmd)' ($r.Code -eq 0) $tail
+    if ($r.Code -ne 0) { Write-Host $r.Out; Write-Host $r.Err }
+  } else { Add-Check 'go test L3 新单测' $false 'go 不在 PATH' }
 }
 
 # ---------- 汇总 ----------
