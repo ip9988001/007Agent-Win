@@ -135,9 +135,18 @@ func TestMergeAndSerial(t *testing.T) {
 	if err != nil || len(ents) != 2 {
 		t.Fatalf("receipt files = %d, err = %v", len(ents), err)
 	}
-	w := gw.Watermark()
-	if w.Seen != 3 || w.Acked != 2 || w.UnackedAlert {
-		t.Fatalf("watermark = %+v, want seen=3 acked=2 alert=false", w)
+	// handler 返回后网关还要在 finish() 里标 inbox DONE 并更新水位；rec.list() 先于
+	// finish 可见，Windows 调度间隙下直接断言会偶发读到位点 acked=1。轮询等水位追平。
+	wDeadline := time.Now().Add(5 * time.Second)
+	for {
+		w := gw.Watermark()
+		if w.Seen == 3 && w.Acked == 2 && !w.UnackedAlert {
+			break
+		}
+		if time.Now().After(wDeadline) {
+			t.Fatalf("watermark = %+v, want seen=3 acked=2 alert=false", w)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

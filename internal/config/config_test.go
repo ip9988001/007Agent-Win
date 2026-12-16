@@ -35,6 +35,14 @@ func TestLoadOverridesAndDefaults(t *testing.T) {
 }
 
 func TestLoadNoFileAllDefaults(t *testing.T) {
+	// 本机已安装（%ProgramData%\super-agent\.env 或 /etc/super-agent/.env 存在）时，
+	// Load 会按默认候选顺序读到真实 .env，“无任何 .env 文件”的环境前提不成立：
+	// 显式跳过，原断言在干净环境照常执行。
+	for _, p := range DefaultEnvCandidates() {
+		if _, err := os.Stat(p); err == nil {
+			t.Skipf("系统存在默认 .env（%s），跳过“无任何 .env 全默认”断言", p)
+		}
+	}
 	t.Setenv("SUPER_AGENT_ENV", filepath.Join(t.TempDir(), "does-not-exist.env"))
 	// /etc/super-agent/.env 与 ./.env 都不存在时（测试工作目录无 .env），全走默认值。
 	cfg, err := Load()
