@@ -892,3 +892,52 @@ data\prompts\registry-sync\1797412166995039600-59401d6bbf49ea69.json.gz  1214 B�
 隔离目录 `C:\sa007-l3-acc\model`（含隔离 `.env`、数据、Wiki 产物、ledger、留痕）随 §10.5 整体删除；未改仓库数据与 `%ProgramData%` 数据。
 
 - **未发现 bug**（无需代码修改）。
+
+### 10.5 最终验证、清理确认与剩余风险
+
+#### 1) 最终验证（收尾后重跑）
+
+| 命令 | 结果 |
+| --- | --- |
+| `go build ./...`（windows/amd64） | exit 0（12.4s） |
+| `go vet ./...` | exit 0（19.2s） |
+| `GOOS=linux go build ./...` | exit 0 |
+| `go test ./... -count=1` | exit 0（65s），全部有测试包 `ok`、**0 FAIL** |
+| `verify-windows.ps1`（PS 5.1） | exit 0（88.4s），**总计 24 项，PASS 24，FAIL 0**，`[VERIFY RESULT] PASS` |
+
+> 本轮**只改文档**（`STATUS.md`、`L3-REPORT.md`），无代码改动、无新增/删除测试；`bin\super-agent.exe` 系第 10 节开头 `go build` 重建（`.gitignore` 未跟踪）。
+
+#### 2) 提交（仅本地，未 push、未动 `main`）
+
+```text
+b15cedb docs(l3): acceptance — service auto-restart verified
+24b7186 docs(l3): acceptance — scheduled tasks verified (6 tasks, Last Result 0, external scheduler switch)
+220c417 docs(l3): acceptance — upgrade-rollback verified (SelfTest, DryRun, -RestoreData real rollback)
+c293603 docs(l3): acceptance — real model calls verified (refine-run, registry-sync)
+<this>  docs(l3): acceptance — final verification and cleanup
+```
+
+#### 3) 残留清理确认
+
+```text
+services (sa007*/super-agent): 0；sc query super-agent → 1060；sc query sa007-l3-up → 1060
+计划任务 sa007-*: 0；进程 super-agent/super-agent-verify: 0；监听 6262/46262/46363/57509: 0
+C:\sa007-l3-acc: False（全部隔离目录/回滚包/桩/隔离 .env/临时脚本已删除）
+C:\sa007: 存在但为 L2 install-007.ps1 既有产物（CreationTime 2026/12/16 15:31:03，早于本轮，未改动）
+%TEMP%\sa007-*（日志/最终验证输出）: L2/L3 既有文件（15:3x–16:2x），本轮未新增
+```
+
+#### 4) 正式 `%ProgramData%` 变更说明（如实记录，供交接）
+
+- `%ProgramData%\super-agent\.env`：合入本地 `PROMPT_KEY`(len 64)、`DEEPSEEK_API_KEY`(len 35)（另有原模板 24 键未动，共 26 个键行；`SUPER_AGENT_EXTERNAL_SCHEDULER` 行已被 `install-tasks.ps1 -Uninstall` 移除），sha256 `5835BAA2214BA66A684BEF411D14C8B321CEB3833396953ED1E4EA471762E97C`。位于仓库外，**未被 git 跟踪**（`git status` 干净），密钥值未出现在任何命令输出/文档/提交中。
+- `%ProgramData%\super-agent\data\`：正式服务/任务验收产生的**运行时数据**（保留作证据，非临时目录）：`ledger.db` 98304 B、`memory\`（含 `vectors.db` 20480 B 与 carryover/l1/wiki 空目录）、`logs\super-agent.log` 46244 B + `task-{backup,refine,selfevolve,registry-sync,heartbeat,watchdog}.log`、`backups\ledger-2026-12-16.db` 98304 B、`heartbeat.json` 159 B、`backup_last`/`forge_last`/`refine_last`/`selfevolve_last`、`forge\`；`registry\` 与 `index\` 保持 131:131（registry-sync 处理 0 条，未改动）。
+- 正式服务/任务最终均已卸载（`super-agent` 服务不存在、`sa007-*` 任务 0），`%ProgramData%` 路径可用 `install-service.ps1` / `install-tasks.ps1` 直接重新注册。
+
+#### 5) 剩余风险
+
+1. **真重启自启未实测**：无盘还原系统，重启即还原；等效证据为 `AUTO_START (DELAYED)` + 杀进程后 SCM 5.2s 拉起。真实重启后 `delayed-auto` 进入 RUNNING 的时延需在持久化 Windows VM/实机复核。
+2. **`%ProgramData%\super-agent\.env` 含真实本地密钥且不在仓库权限模型内**：Windows 上 `EnvPermTooOpen` 恒 false、无 0600 告警；建议正式部署时用 `icacls` 限制为 `SYSTEM` + `Administrators` 只读（本轮未改 ACL，避免超出验收范围），必要时轮换 `DEEPSEEK_API_KEY`/`PROMPT_KEY`。
+3. **`registry-sync` 不写 `ledger.db`**（现设计，`runRegistrySyncCmd` 未接 `lc.Ledger`）：其真实调用证据依赖 stdout/registry 落库/prompt 留痕；如需账本审计需另行接线（本轮不需改）。
+4. **真实模型调用的输入是构造的隔离样例**（1 份 3 行 L1 + 1 条空 `when_to_use`），只证明链路可用，不代表长期配额/稳定性。
+5. **正式 `%ProgramData%\data` 留有验收运行时数据**（见上），如要求与验收前完全一致需手动清理这些运行时文件（保留 `registry\`+`index\` 即 131:131）。
+6. L2 遗留未变：Ollama 未实装（`semantic ready` 打开 vectors.db 成功但 `docs=0 dim=0`，无 embedding 服务）；22 个非 core 工具仅清单/DryRun。
