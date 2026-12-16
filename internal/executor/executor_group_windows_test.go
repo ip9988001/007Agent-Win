@@ -1,0 +1,85 @@
+//go:build windows
+
+package executor
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+)
+
+// 超时只杀主进程的话，孙进程会继续跑。这条用例盯的是「整棵树杀掉」：
+// 父进程（PowerShell）起一个孙进程（PowerShell，睡 300 秒）并写下它的 pid，
+// 主进程超时被 TerminateJobObject 后，孙进程也必须死。
+
+// processAliveWindows 判断 pid 是否仍存活（未退出）。
+func processAliveWindows(pid int) bool {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	ev, err := windows.WaitForSingleObject(h, 0)
+	if err != nil {
+		return false
+	}
+	return ev == uint32(windows.WAIT_TIMEOUT)
+}
+
+func TestTimeoutKillsGrandchildren(t *testing.T) {
+	l := openTestLedger(t)
+	ex := newTestExecutor(l)
+
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	script := fmt.Sprintf(
+		`$p = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 300' -PassThru -WindowStyle Hidden; `+
+			`Set-Content -Path '%s' -Value $p.Id; Start-Sleep -Seconds 300`, pidFile)
+
+	old := MaxTimeout
+	MaxTimeout = 6 * time.Second
+	defer func() { MaxTimeout = old }()
+
+	r, h, err := ex.Run(RunRequest{
+		TaskID: "t-group-win", SessionID: "s1",
+		Argv:   []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script},
+		Timeout: 60 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("执行返回错误：%v", err)
+	}
+	if h != nil {
+		t.Fatal("截到 6 秒应走内联")
+	}
+	if !r.Killed || r.Status != "failure" {
+		t.Fatalf("应判超时杀掉，得到 killed=%v status=%s", r.Killed, r.Status)
+	}
+
+	raw, rerr := os.ReadFile(pidFile)
+	if rerr != nil {
+		t.Fatalf("没拿到孙进程 pid（%v）——脚本可能没跑起来", rerr)
+	}
+	pid, cerr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if cerr != nil || pid <= 0 {
+		t.Fatalf("pid 解析失败：%q", raw)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if !processAliveWindows(pid) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// 兜底清理：别给下一次测试留一个睡 300 秒的进程。
+	if hh, oerr := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid)); oerr == nil {
+		_ = windows.TerminateProcess(hh, 1)
+		_ = windows.CloseHandle(hh)
+	}
+	t.Fatalf("孙进程 %d 还活着——超时只杀了主进程，没杀掉整棵进程树", pid)
+}

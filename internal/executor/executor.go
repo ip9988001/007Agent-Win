@@ -23,18 +23,15 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"007-super-agent/internal/ledger"
 	"007-super-agent/internal/nativetools"
+	"007-super-agent/internal/procgroup"
 )
 
 // InlineThreshold 是内联执行的上限：≤30 秒等结果，>30 秒转后台协程。
 const InlineThreshold = 30 * time.Second
-
-// killGrace 是 SIGTERM 到 SIGKILL 之间的等待：够子进程收尾，又不拖慢超时返回。
-const killGrace = 200 * time.Millisecond
 
 // runMode 是当前运行档位，写入账本供审计（由主程序 SetMode 注入）。
 var runMode string
@@ -143,7 +140,7 @@ func (e *Executor) checkEnv() error {
 		env = os.Environ()
 	}
 	var missing []string
-	for _, k := range []string{"HOME", "PATH"} {
+	for _, k := range requiredEnvKeys() {
 		found := false
 		for _, kv := range env {
 			if strings.HasPrefix(kv, k+"=") && len(kv) > len(k)+1 {
@@ -292,12 +289,12 @@ func (e *Executor) runCmd(ctx context.Context, req RunRequest, cmdStr string, ti
 	}
 	// 不用 CommandContext：它超时只杀直接子进程，孙进程（chrome/playwright、
 	// frpc、编译器等）会被留成孤儿，端口和内存在超时后继续被占。这里自己
-	// Start + Wait，超时就杀整个进程组（Setpgid 让子进程自成一组）。
+	// Start + Wait，超时就杀整个进程组 / 作业对象（平台差异见 internal/procgroup）。
 	cmd := exec.Command(req.Argv[0], req.Argv[1:]...)
 	if req.Dir != "" {
 		cmd.Dir = req.Dir
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.SetAttr(cmd)
 	if e.Env != nil {
 		cmd.Env = e.Env
 	} else {
@@ -306,7 +303,8 @@ func (e *Executor) runCmd(ctx context.Context, req RunRequest, cmdStr string, ti
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if serr := cmd.Start(); serr != nil {
+	pg, serr := procgroup.Start(cmd)
+	if serr != nil {
 		r := &Result{
 			TaskID: req.TaskID, SessionID: req.SessionID, ToolID: req.ToolID, Command: cmdStr,
 			ExitCode: -1, Status: "failure", DurationMs: time.Since(start).Milliseconds(),
@@ -318,17 +316,18 @@ func (e *Executor) runCmd(ctx context.Context, req RunRequest, cmdStr string, ti
 		}
 		return r, nil
 	}
+	defer pg.Close()
 	waited := make(chan error, 1)
 	// WaitDelay：进程退出后若仍有子进程持有 stdout/stderr 管道（典型：命令里
 	// 用 & 起了个服务），Wait 会一直等管道 EOF。Go 1.20+ 的这个字段让 Wait
 	// 在 5s 后强制返回，避免整条任务被一个后台子进程挂死。
 	cmd.WaitDelay = 5 * time.Second
-	go func() { waited <- cmd.Wait() }()
+	go func() { waited <- pg.Wait() }()
 	var runErr error
 	select {
 	case runErr = <-waited:
 	case <-ctx.Done():
-		killProcessGroup(cmd.Process.Pid)
+		pg.Kill()
 		runErr = <-waited // 等它真退出，别留僵尸
 	}
 	dur := time.Since(start)
@@ -396,17 +395,4 @@ func (e *Executor) runNative(ctx context.Context, req RunRequest, cmdStr string,
 		log.Printf("executor task=%s tool=%s 记账失败: %v", req.TaskID, req.ToolID, recErr)
 	}
 	return r, nil
-}
-
-// killProcessGroup 杀整个进程组（负 pgid）：先 SIGTERM 给一次体面退出的机会，
-// 短暂等后再 SIGKILL。主进程已经退出时 kill 返回 ESRCH，属正常，忽略。
-func killProcessGroup(pgid int) {
-	if pgid <= 0 {
-		return
-	}
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	time.Sleep(killGrace)
-	if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
-		log.Printf("executor: 杀进程组 %d 失败: %v", pgid, err)
-	}
 }
