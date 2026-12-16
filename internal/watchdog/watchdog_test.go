@@ -428,6 +428,8 @@ func TestBackupLedger(t *testing.T) {
 		t.Fatalf("backup ledger rows = %+v, err = %v, want one success", rows, err)
 	}
 	// 同一天重复跑：覆盖旧文件，不报错。
+	// Windows 不允许删除仍被打开的文件：先关掉只读连接（defer 里再关一次无害）。
+	_ = db.Close()
 	if _, err := w.BackupLedger(dir); err != nil {
 		t.Fatalf("second BackupLedger same day: %v", err)
 	}

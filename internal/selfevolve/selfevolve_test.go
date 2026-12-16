@@ -116,7 +116,7 @@ func testLoop(t *testing.T, reply string) (*Loop, *ledger.Ledger, *registry.Regi
 // ---- 阈值测试：2 次不提议、3 次提议 ----
 
 func TestReviewThreshold(t *testing.T) {
-	reply := `{"lessons":["入口路径要先验"],"proposals":[{"signature":"exec_fail:cap-ops-true","kind":"registry_entrypoint_fix","tool_id":"cap-ops-true","new_entry_point":"true","text":"把入口改为 true"}]}`
+	reply := `{"lessons":["入口路径要先验"],"proposals":[{"signature":"exec_fail:cap-ops-true","kind":"registry_entrypoint_fix","tool_id":"cap-ops-true","new_entry_point":"` + selfEvolveValidEntryPoint() + `","text":"把入口改为 true"}]}`
 	loop, led, _, _ := testLoop(t, reply)
 	date := beijingNow().Format("2006-01-02")
 
@@ -165,9 +165,9 @@ func TestReviewThreshold(t *testing.T) {
 
 func TestProposalWriteAndStatusFlow(t *testing.T) {
 	reply := `{"lessons":["修路要先验","宪法不能动"],"proposals":[
-{"signature":"exec_fail:cap-ops-true","kind":"registry_entrypoint_fix","tool_id":"cap-ops-true","new_entry_point":"true","text":"把入口改为 true"},
+{"signature":"exec_fail:cap-ops-true","kind":"registry_entrypoint_fix","tool_id":"cap-ops-true","new_entry_point":"` + selfEvolveValidEntryPoint() + `","text":"把入口改为 true"},
 {"signature":"probe_fail:cap-ops-true","kind":"constitution","text":"宪法加一条探针口径"},
-{"signature":"exec_fail:cap-ops-git","kind":"registry_entrypoint_fix","tool_id":"cap-ops-git","new_entry_point":"true","text":"低于阈值应被丢弃"},
+{"signature":"exec_fail:cap-ops-git","kind":"registry_entrypoint_fix","tool_id":"cap-ops-git","new_entry_point":"` + selfEvolveValidEntryPoint() + `","text":"低于阈值应被丢弃"},
 {"signature":"exec_fail:cap-ops-nope","kind":"registry_verified","tool_id":"cap-ops-nope","text":"不在信号里应被丢弃"}
 ]}`
 	loop, led, reg, dataDir := testLoop(t, reply)
@@ -211,11 +211,12 @@ func TestProposalWriteAndStatusFlow(t *testing.T) {
 		t.Error("低于阈值的提议不应入库")
 	}
 	// 自动应用只活在内存覆盖层：Entry() 返回新入口，磁盘文件未动。
-	if e, _ := reg.Entry("cap-ops-true"); e.EntryPoint != "true" {
-		t.Errorf("内存入口 = %q, want true", e.EntryPoint)
+	wantEP := selfEvolveValidEntryPoint()
+	if e, _ := reg.Entry("cap-ops-true"); e.EntryPoint != wantEP {
+		t.Errorf("内存入口 = %q, want %q", e.EntryPoint, wantEP)
 	}
-	if ov := reg.EntryPointOverrides(); ov["cap-ops-true"] != "true" {
-		t.Errorf("覆盖层 = %v, want cap-ops-true=true", ov)
+	if ov := reg.EntryPointOverrides(); ov["cap-ops-true"] != wantEP {
+		t.Errorf("覆盖层 = %v, want cap-ops-true=%s", ov, wantEP)
 	}
 	// 同一签名 7 天内去重：再跑一次，不产生新提议。
 	res2, err := loop.ReviewDaily(context.Background(), date)

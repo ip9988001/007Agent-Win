@@ -164,6 +164,9 @@ func newTestFixture(t *testing.T) (dataDir string, led *ledger.Ledger, reg *regi
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
 	}
+	// 关闭账本要早于 TempDir 清理：Windows 不允许删除仍被打开的文件。
+	// t.Cleanup 是 LIFO，这里注册的 Close 会先于 t.TempDir() 注册的 RemoveAll 执行。
+	t.Cleanup(func() { _ = ledger.Close(led) })
 	// 最小注册表：1 条 + 它的 L3 文件。
 	regJSON := `{"version":"test","generated":"2026-11-19","total":1,
 "entries":[{"tool_id":"ping-test","category":"ops","subcategory":"ops","call_type":"cli","entry_point":"/bin/true","output_contract":"exit code","source_file":"test","one_liner":"A test tool for ping checks that does nothing useful"}],

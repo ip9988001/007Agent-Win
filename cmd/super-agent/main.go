@@ -442,6 +442,11 @@ func main() {
 	if *listenFlag != "" {
 		cfg.ListenAddr = *listenFlag
 	}
+	// Windows：.env 里的键（如 PROMPT_KEY）需注入进程环境，对齐 Linux systemd 的
+	// EnvironmentFile=/etc/super-agent/.env（prompt.MustLoad 读进程环境）。Unix 为 no-op。
+	if n := config.ApplyEnvFile(cfg.EnvFile); n > 0 {
+		log.Printf("config: %d keys from %s applied to process env", n, cfg.EnvFile)
+	}
 	if err := prompt.MustLoad(); err != nil {
 		log.Fatalf("prompt assets: %v", err)
 	}

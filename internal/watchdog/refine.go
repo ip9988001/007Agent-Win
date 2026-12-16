@@ -13,7 +13,9 @@ package watchdog
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -57,7 +59,9 @@ func (w *Watchdog) RefineDaily(ctx context.Context, mem *memory.Store, date stri
 	}
 	text, err := mem.ReadL1(date)
 	if err != nil {
-		if os.IsNotExist(err) || strings.Contains(err.Error(), "no such file") {
+		// errors.Is 会沿 %w 链识别「文件不存在」（Windows 的错误文本是
+		// "The system cannot find the file specified"，没有 "no such file"）。
+		if errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err) || strings.Contains(err.Error(), "no such file") {
 			res.Skipped = true
 			log.Printf("refine %s: 当天无 L1 日志，跳过", date)
 			return res, nil
