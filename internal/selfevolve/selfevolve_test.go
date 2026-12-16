@@ -338,6 +338,69 @@ func TestShadowDoesNotWrite(t *testing.T) {
 	}
 }
 
+// TestRunOnceWritesMarkersAndSkips 验证计划任务一次性入口：
+// 无窗口限制（任意时间都能跑）、成功后写 marker、重复触发当天跳过不双跑；
+// 影子模式只记「本应跑」、不写 marker 不写账本。
+func TestRunOnceWritesMarkersAndSkips(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		loc = time.FixedZone("CST", 8*3600)
+	}
+	// 2026-11-22 是周日：自查 + 重建同一轮跑；时间故意留在窗口外（10:07）。
+	now := time.Date(2026, 11, 22, 10, 7, 0, 0, loc)
+
+	dataDir := t.TempDir()
+	led, err := ledger.Open(filepath.Join(dataDir, "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close(led)
+	reg, err := registry.Load(miniRegistry(t))
+	if err != nil {
+		t.Fatalf("load mini registry: %v", err)
+	}
+	mem, err := memory.Open(filepath.Join(dataDir, "memory"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 影子模式：RunOnce 报 nil、不写任何 marker。
+	shadowLoop := New(led, reg, mem, dataDir, "test-session", nil, true)
+	if err := shadowLoop.RunOnce(context.Background(), now); err != nil {
+		t.Fatalf("shadow RunOnce: %v", err)
+	}
+	for _, m := range []string{"selfevolve_last", "selfevolve_rebuild_last"} {
+		if _, err := os.Stat(filepath.Join(dataDir, m)); err == nil {
+			t.Fatalf("影子模式写了标记文件 %s", m)
+		}
+	}
+
+	// 非影子模式：窗口外也执行，并写当天 marker。
+	realLoop := New(led, reg, mem, dataDir, "test-session", stubReview(t, led, `{"lessons":[],"proposals":[]}`), false)
+	if err := realLoop.RunOnce(context.Background(), now); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	for _, m := range []string{"selfevolve_last", "selfevolve_rebuild_last"} {
+		b, err := os.ReadFile(filepath.Join(dataDir, m))
+		if err != nil {
+			t.Fatalf("marker %s not written: %v", m, err)
+		}
+		if got := strings.TrimSpace(string(b)); got != "2026-11-22" {
+			t.Fatalf("marker %s = %q, want 2026-11-22", m, got)
+		}
+	}
+
+	// 重复触发：marker 命中，跳过不双跑（账本行数不变）。
+	before := countLedgerRows(t, led)
+	if err := realLoop.RunOnce(context.Background(), now); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+	after := countLedgerRows(t, led)
+	if before != after {
+		t.Fatalf("重复触发双跑了：跑前 %+v，跑后 %+v", before, after)
+	}
+}
+
 // ledgerRowCounts 是四张相关表的行数（影子测试用）。
 type ledgerRowCounts struct {
 	Execution int

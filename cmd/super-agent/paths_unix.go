@@ -6,4 +6,5 @@ package main
 func defaultEnvFile() string { return "/etc/super-agent/.env" }
 
 // setupLogging：Unix 沿用既有行为（日志走 stderr / systemd journal），不做额外落盘。
-func setupLogging(dataDir string) {}
+// 返回 no-op close（与 Windows 的签名一致）。
+func setupLogging(dataDir string) func() { return func() {} }

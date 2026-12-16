@@ -116,6 +116,12 @@ func beijingNow() time.Time {
 	return time.Now().In(loc)
 }
 
+// MarkRefineDone 写「当天已精炼」标记（super-agent refine-run 计划任务
+// 跑成功后调用，与 RefineLoop 同口径：内容为北京时间日期）。
+func MarkRefineDone(dataDir string) error {
+	return os.WriteFile(refineMarkerFile(dataDir), []byte(beijingNow().Format("2006-01-02")+"\n"), 0o600)
+}
+
 // shouldRefine 判断现在是否该跑精炼：北京时间 04:00–04:15，
 // 且标记文件里的日期不是今天（当天未跑过）。
 func shouldRefine(now time.Time, marker string) bool {

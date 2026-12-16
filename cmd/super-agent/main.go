@@ -432,36 +432,64 @@ func main() {
 		return
 	}
 
+	// 子命令：svc —— 以 Windows 服务方式运行（由 SCM 启动；install/install-service.ps1
+	// 写入 binPath 的 "svc --name <服务名>"；--name 必须与 SCM 注册名一致）。
+	if flag.NArg() > 0 && flag.Arg(0) == "svc" {
+		runServiceCmd(flag.Args()[1:], *dataDirFlag, *listenFlag, *shadowFlag)
+		return
+	}
+
+	// L3 一次性子命令（计划任务 / 健康门 / 任务计划生成）：见 oneshot.go / taskplan.go。
+	if flag.NArg() > 0 && dispatchOneShot(flag.Arg(0), flag.Args()[1:], *dataDirFlag) {
+		return
+	}
+
+	// 交互式守护进程：行为与改造前一致（信号在 runDaemon 内监听）。
+	runDaemon(context.Background(), *shadowFlag, *dataDirFlag, *listenFlag)
+}
+
+// runDaemon 是守护进程主体：接线完成后阻塞运行，直到 ctx 被取消（Windows 服务
+// Stop/Shutdown）或收到平台信号，然后统一做优雅关停（取消后台循环、HTTP Shutdown、
+// gw.Stop、账本与日志文件随 defer 收尾）后返回。交互式与服务化共用这一段代码。
+func runDaemon(ctx context.Context, shadowFlag bool, dataDirFlag, listenFlag string) {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
-	if *dataDirFlag != "" {
-		cfg.DataDir = *dataDirFlag
+	if dataDirFlag != "" {
+		cfg.DataDir = dataDirFlag
 	}
-	if *listenFlag != "" {
-		cfg.ListenAddr = *listenFlag
+	if listenFlag != "" {
+		cfg.ListenAddr = listenFlag
 	}
 	// Windows：.env 里的键（如 PROMPT_KEY）需注入进程环境，对齐 Linux systemd 的
 	// EnvironmentFile=/etc/super-agent/.env（prompt.MustLoad 读进程环境）。Unix 为 no-op。
 	if n := config.ApplyEnvFile(cfg.EnvFile); n > 0 {
 		log.Printf("config: %d keys from %s applied to process env", n, cfg.EnvFile)
 	}
+	// L3：外部计划任务接管每日定时（SUPER_AGENT_EXTERNAL_SCHEDULER=1）时，
+	// 进程内 registry-sync / refine / selfevolve / backup 循环全部不启动，避免双跑竞态。
+	externalSched := externalSchedulerEnabled()
 	if err := prompt.MustLoad(); err != nil {
 		log.Fatalf("prompt assets: %v", err)
 	}
-	shadow := cfg.Shadow || *shadowFlag
+	shadow := cfg.Shadow || shadowFlag
 
 	dataDir := cfg.ResolveDataDir()
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		log.Fatalf("mkdir data dir %s: %v", dataDir, err)
 	}
 	// 平台日志落盘：Unix 保持原样；Windows 追加写 <dataDir>\logs\super-agent.log。
-	setupLogging(dataDir)
+	// 返回的 closeLog 在 runDaemon 返回（defer）时恢复 writer 并关闭日志文件。
+	closeLog := setupLogging(dataDir)
+	defer closeLog()
 	// 外部追加层：与 AGENTS.md 同目录（step1/src/prompts-append），默认全空。
 	prompt.SetAppendEnabled(prompt.Enabled(cfg.Mode))
 	prompt.SetAppendDir(resolveAppendDir(dataDir))
 	log.Printf("config ready: data_dir=%s listen=%s shadow=%v env_file=%s", dataDir, cfg.ListenAddr, shadow, cfg.EnvFile)
+	if externalSched {
+		log.Printf("scheduler: external Task Scheduler mode (SUPER_AGENT_EXTERNAL_SCHEDULER=1); in-process daily loops disabled")
+	}
 	if len(cfg.Missing) > 0 {
 		log.Printf("config missing keys (defaults used): %v", cfg.Missing)
 	}
@@ -656,19 +684,30 @@ func main() {
 	}
 	gw.SetTaskView(&taskView{led: led, dataDir: dataDir})
 	// 工具注册表自动同步：每天 04:10 补齐 when_to_use（后台，不阻塞主流程）。
-	go func() {
-		for {
-			now := time.Now()
-			next := time.Date(now.Year(), now.Month(), now.Day(), 4, 10, 0, 0, now.Location())
-			if !next.After(now) {
-				next = next.Add(24 * time.Hour)
+	// 外部计划任务模式（externalSched）下不启动，由 sa007-registry-sync 任务接管。
+	if externalSched {
+		log.Printf("registry-sync loop disabled: external scheduler enabled (task sa007-registry-sync runs `registry-sync --missing`)")
+	} else {
+		go func() {
+			for {
+				now := time.Now()
+				next := time.Date(now.Year(), now.Month(), now.Day(), 4, 10, 0, 0, now.Location())
+				if !next.After(now) {
+					next = next.Add(24 * time.Hour)
+				}
+				timer := time.NewTimer(time.Until(next))
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				if _, err := registrysync.Run(registrysync.Options{DataDir: dataDir, Missing: true}, lc); err != nil {
+					log.Printf("registry-sync 定时: %v", err)
+				}
 			}
-			time.Sleep(time.Until(next))
-			if _, err := registrysync.Run(registrysync.Options{DataDir: dataDir, Missing: true}, lc); err != nil {
-				log.Printf("registry-sync 定时: %v", err)
-			}
-		}
-	}()
+		}()
+	}
 
 	// 附件上传（工作台 ➕ / 粘贴图片）：落 data/uploads/<YYYYMMDD>/。
 	gw.SetUploadDir(filepath.Join(dataDir, "uploads"))
@@ -703,11 +742,13 @@ func main() {
 	// 每日精炼（第 12 步）：影子模式不启动（精炼会真写 Wiki）；
 	// 非影子模式下模型已接线则起常驻循环，每天北京时间 04:00–04:15
 	// 精炼前一天的 L1。模型不可用时循环内每天只记一条日志，不报错。
-	refineCtx, refineCancel := context.WithCancel(context.Background())
+	refineCtx, refineCancel := context.WithCancel(ctx)
 	defer refineCancel()
 	// 注册表热重载：Unix 走 SIGHUP（空操作）；Windows 轮询 registry.json 变化。
 	go startRegistryWatcher(refineCtx, reg, dataDir)
-	if !shadow && lc != nil {
+	if externalSched {
+		log.Printf("refine loop disabled: external scheduler enabled (task sa007-refine runs `refine-run`)")
+	} else if !shadow && lc != nil {
 		go wd.RefineLoop(refineCtx, mem, dataDir, lc.RefineL1)
 		log.Printf("refine loop started: daily 04:00 Beijing, model=%s", cfg.WorkerModel)
 	} else if !shadow {
@@ -724,7 +765,11 @@ func main() {
 		reviewFn = lc.ReviewSelfEvolve
 	}
 	seLoop := selfevolve.New(led, reg, mem, dataDir, d.session, reviewFn, shadow)
-	go seLoop.Run(refineCtx)
+	if externalSched {
+		// 外部计划任务（sa007-selfevolve → `selfevolve-run`）接管，不在进程内起循环。
+	} else {
+		go seLoop.Run(refineCtx)
+	}
 
 	// 第 23 步锻造：非影子模式且有模型时接线进 04:30 自查循环
 	// （处理缺口队列 + 试用期检查，周日复查上游）；影子模式不跑
@@ -733,7 +778,11 @@ func main() {
 		seLoop.Forge = newForgePipeline(dataDir, reg, led, ex, lc, d.session, cfg.ForgeDailyBudgetMilli)
 		log.Printf("forge ready: daily budget %d milli, max 3 gaps/day", cfg.ForgeDailyBudgetMilli)
 	}
-	log.Printf("self-evolve loop started: daily 04:30 Beijing, rebuild Sunday 04:30")
+	if externalSched {
+		log.Printf("self-evolve loop disabled: external scheduler enabled (task sa007-selfevolve runs `selfevolve-run`)")
+	} else {
+		log.Printf("self-evolve loop started: daily 04:30 Beijing, rebuild Sunday 04:30")
+	}
 
 	// 记忆自动备份（第 15 步）：仅非影子模式且 BACKUP_ENABLED=1 时接线，
 	// 默认关闭。备份在 RefineLoop 精炼成功后触发，失败只记账+告警，
@@ -759,7 +808,10 @@ func main() {
 
 	// 每日账本备份（第 14 步 B-07）：影子模式不启动；
 	// 非影子模式下每天北京时间 03:30 热备 ledger.db，留 7 天。
-	if !shadow {
+	// 外部计划任务模式（externalSched）下不启动，由 sa007-backup 任务接管。
+	if externalSched {
+		log.Printf("backup loop disabled: external scheduler enabled (task sa007-backup runs `ledger-backup`)")
+	} else if !shadow {
 		go wd.BackupLoop(refineCtx, dataDir)
 		log.Printf("backup loop started: daily 03:30 Beijing")
 	}
@@ -773,27 +825,42 @@ func main() {
 	log.Printf("gateway ready: listening %s (POST /wake), session=%s", cfg.ListenAddr, d.session)
 	log.Printf("007-super-agent %s starting... (native direct mode, no sandbox) shadow=%v", Version, shadow)
 
+	// 等待停止：Windows 服务模式下由 SCM Stop/Shutdown 取消 ctx；
+	// 交互式 / Unix 下由平台信号（Ctrl+C、SIGINT/SIGTERM，SIGHUP 为注册表重载）触发。
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, platformSignals()...)
+	defer signal.Stop(stop)
+waitStop:
 	for {
-		sig := <-stop
-		if isReloadSignal(sig) {
-			// 35 号：SIGHUP 重载注册表，不重启进程；同一 *Registry
-			// 指针不动，daemon 各组件的引用不用改。Reload 内部校验
-			// 失败时原表不动并记日志，这里只补一行收到信号的日志。
-			// （Windows 没有 SIGHUP：isReloadSignal 恒 false，重载走 startRegistryWatcher。）
-			log.Printf("received SIGHUP, reloading registry...")
-			if err := reg.Reload(); err != nil {
-				log.Printf("registry reload failed: %v", err)
+		select {
+		case <-ctx.Done():
+			log.Printf("stop requested (service control / context canceled)")
+			break waitStop
+		case sig := <-stop:
+			if isReloadSignal(sig) {
+				// 35 号：SIGHUP 重载注册表，不重启进程；同一 *Registry
+				// 指针不动，daemon 各组件的引用不用改。Reload 内部校验
+				// 失败时原表不动并记日志，这里只补一行收到信号的日志。
+				// （Windows 没有 SIGHUP：isReloadSignal 恒 false，重载走 startRegistryWatcher。）
+				log.Printf("received SIGHUP, reloading registry...")
+				if err := reg.Reload(); err != nil {
+					log.Printf("registry reload failed: %v", err)
+				}
+				continue
 			}
-			continue
+			break waitStop
 		}
-		break
 	}
 	log.Printf("shutting down...")
+	// 先优雅关停 HTTP（等在途请求最多 5 秒），再兜底 Close，再停网关 worker。
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = srv.Shutdown(shutCtx)
+	shutCancel()
 	_ = srv.Close()
 	gw.Stop()
 	log.Printf("stopped")
+	// 其余收尾由 defer 完成：refineCancel()（停后台循环/注册表轮询）→
+	// sem.Close() → ledger.Close() → closeLog()（关闭日志文件）。
 }
 
 // newForgePipeline 建锻造流水线（守护进程与 forge-run 子命令共用）：
