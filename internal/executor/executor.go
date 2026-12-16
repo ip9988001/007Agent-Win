@@ -28,6 +28,7 @@ import (
 	"007-super-agent/internal/ledger"
 	"007-super-agent/internal/nativetools"
 	"007-super-agent/internal/procgroup"
+	"007-super-agent/internal/winenv"
 )
 
 // InlineThreshold 是内联执行的上限：≤30 秒等结果，>30 秒转后台协程。
@@ -287,10 +288,14 @@ func (e *Executor) runCmd(ctx context.Context, req RunRequest, cmdStr string, ti
 	if len(req.Argv) > 0 && strings.HasPrefix(req.Argv[0], "native:") {
 		return e.runNative(ctx, req, cmdStr, timeout)
 	}
+	// 平台入口分派（Windows）：.sh → Git Bash、.py → python、.js/.cjs → node、
+	// Linux 绝对路径 → Windows 命令名（LookPath）；Unix 上恒等不变。
+	// 对 llm.BuildArgv 已经改写过的 argv 幂等。
+	argv := winenv.AdaptArgv(req.Argv)
 	// 不用 CommandContext：它超时只杀直接子进程，孙进程（chrome/playwright、
 	// frpc、编译器等）会被留成孤儿，端口和内存在超时后继续被占。这里自己
 	// Start + Wait，超时就杀整个进程组 / 作业对象（平台差异见 internal/procgroup）。
-	cmd := exec.Command(req.Argv[0], req.Argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	if req.Dir != "" {
 		cmd.Dir = req.Dir
 	}
