@@ -787,12 +787,42 @@ func waitInboxStatus(t *testing.T, l *ledger.Ledger, status, taskID string) {
 	}
 }
 
+// waitFile 轮询等文件落盘（最多 5 秒）并返回内容。finish 先标 inbox 终态、
+// 再写失败回执/plan_state，等 inbox 的测试要防两步之间的调度间隙（Windows 上更明显）。
+func waitFile(t *testing.T, path, what string) []byte {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		b, err := os.ReadFile(path)
+		if err == nil {
+			return b
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s：%v", what, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // readPlanState 读 data/sessions/<task_id>/plan_state.json 的 status 字段。
+// finish 先标 inbox 行（MarkInboxDone/FAILED）再写 plan_state，调用方
+// 等到 inbox 终态时 plan_state 可能还差一次落盘；这里与 waitInboxStatus
+// 同口径轮询等文件出现，防止 Windows 上的调度间隙把正常收尾误判成缺文件。
 func readPlanState(t *testing.T, dir, taskID string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(dir, "sessions", taskID, "plan_state.json"))
-	if err != nil {
-		t.Fatalf("plan_state.json 应存在：%v", err)
+	path := filepath.Join(dir, "sessions", taskID, "plan_state.json")
+	deadline := time.Now().Add(5 * time.Second)
+	var b []byte
+	for {
+		var err error
+		b, err = os.ReadFile(path)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("plan_state.json 应存在：%v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	var m map[string]string
 	if err := json.Unmarshal(b, &m); err != nil {
@@ -857,10 +887,7 @@ func TestFinishPanickedWritesFailureReply(t *testing.T) {
 		t.Fatalf("post panic1: got %d", code)
 	}
 	waitInboxStatus(t, l, ledger.InboxFailed, "panic1")
-	b, err := os.ReadFile(filepath.Join(dir, "artifacts", "panic1", "reply.md"))
-	if err != nil {
-		t.Fatalf("panic 失败回执应落盘：%v", err)
-	}
+	b := waitFile(t, filepath.Join(dir, "artifacts", "panic1", "reply.md"), "panic 失败回执应落盘")
 	for _, want := range []string{"测试 panic", "请重发一次"} {
 		if !strings.Contains(string(b), want) {
 			t.Fatalf("失败回执应含 %q，实为 %q", want, string(b))
