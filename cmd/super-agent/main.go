@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"007-super-agent/internal/account"
@@ -149,7 +148,7 @@ func (d *daemon) handleInner(env gateway.Envelope) (route, toolID, status string
 	// 自己 expand 两轮（每轮重发约 8,066 token）。
 	hinted := false
 	if d.route && prompt.Enabled(d.mode) {
-		if h, ok := capabilityHint(cmdText); ok {
+		if h, ok := capabilityHint(cmdText, d.capabilityRoot()); ok {
 			env.Text = h
 			hinted = true
 			log.Printf("task=%s route_hint prefix_matched len=%d", env.TaskID, len([]rune(h)))
@@ -452,6 +451,8 @@ func main() {
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		log.Fatalf("mkdir data dir %s: %v", dataDir, err)
 	}
+	// 平台日志落盘：Unix 保持原样；Windows 追加写 <dataDir>\logs\super-agent.log。
+	setupLogging(dataDir)
 	// 外部追加层：与 AGENTS.md 同目录（step1/src/prompts-append），默认全空。
 	prompt.SetAppendEnabled(prompt.Enabled(cfg.Mode))
 	prompt.SetAppendDir(resolveAppendDir(dataDir))
@@ -680,7 +681,7 @@ func main() {
 	gw.SetInspectView(&inspectView{reg: reg, root: filepath.Dir(dataDir)})
 	envFile := os.Getenv("SUPER_AGENT_ENV_FILE")
 	if envFile == "" {
-		envFile = "/etc/super-agent/.env"
+		envFile = defaultEnvFile()
 	}
 	sv := &settingsView{envPath: envFile}
 	gw.SetSettingsView(sv)
@@ -699,6 +700,8 @@ func main() {
 	// 精炼前一天的 L1。模型不可用时循环内每天只记一条日志，不报错。
 	refineCtx, refineCancel := context.WithCancel(context.Background())
 	defer refineCancel()
+	// 注册表热重载：Unix 走 SIGHUP（空操作）；Windows 轮询 registry.json 变化。
+	go startRegistryWatcher(refineCtx, reg, dataDir)
 	if !shadow && lc != nil {
 		go wd.RefineLoop(refineCtx, mem, dataDir, lc.RefineL1)
 		log.Printf("refine loop started: daily 04:00 Beijing, model=%s", cfg.WorkerModel)
@@ -766,13 +769,14 @@ func main() {
 	log.Printf("007-super-agent %s starting... (native direct mode, no sandbox) shadow=%v", Version, shadow)
 
 	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(stop, platformSignals()...)
 	for {
 		sig := <-stop
-		if sig == syscall.SIGHUP {
+		if isReloadSignal(sig) {
 			// 35 号：SIGHUP 重载注册表，不重启进程；同一 *Registry
 			// 指针不动，daemon 各组件的引用不用改。Reload 内部校验
 			// 失败时原表不动并记日志，这里只补一行收到信号的日志。
+			// （Windows 没有 SIGHUP：isReloadSignal 恒 false，重载走 startRegistryWatcher。）
 			log.Printf("received SIGHUP, reloading registry...")
 			if err := reg.Reload(); err != nil {
 				log.Printf("registry reload failed: %v", err)

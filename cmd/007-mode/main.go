@@ -9,11 +9,10 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
-const envPath = "/etc/super-agent/.env"
 const defaultMode = "unrestricted"
 
 func modeLabel(m string) string {
@@ -24,7 +23,7 @@ func modeLabel(m string) string {
 }
 
 func readMode() string {
-	f, err := os.Open(envPath)
+	f, err := os.Open(envPath())
 	if err != nil {
 		return defaultMode
 	}
@@ -43,8 +42,14 @@ func readMode() string {
 }
 
 func writeMode(mode string) error {
+	p := envPath()
+	if dir := filepath.Dir(p); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
 	var lines []string
-	if f, err := os.Open(envPath); err == nil {
+	if f, err := os.Open(p); err == nil {
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
 			text := sc.Text()
@@ -57,18 +62,11 @@ func writeMode(mode string) error {
 	}
 	lines = append(lines, "MODE="+mode)
 	body := strings.Join(lines, "\n") + "\n"
-	tmp := envPath + ".tmp"
+	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, []byte(body), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, envPath)
-}
-
-func restart() error {
-	cmd := exec.Command("systemctl", "restart", "super-agent")
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return os.Rename(tmp, p)
 }
 
 func main() {
@@ -80,10 +78,10 @@ func main() {
 	case "status":
 		m := readMode()
 		fmt.Printf("当前档位: %s (%s)\n", modeLabel(m), m)
-		fmt.Printf("配置文件: %s\n", envPath)
+		fmt.Printf("配置文件: %s\n", envPath())
 	case "safe", "unrestricted":
-		if os.Geteuid() != 0 {
-			fmt.Fprintln(os.Stderr, "需要 root 权限")
+		if !isElevated() {
+			fmt.Fprintln(os.Stderr, "需要管理员（root）权限")
 			os.Exit(1)
 		}
 		if err := writeMode(os.Args[1]); err != nil {
@@ -91,7 +89,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("已切换为 %s，正在重启 super-agent...\n", modeLabel(os.Args[1]))
-		if err := restart(); err != nil {
+		if err := restartService(); err != nil {
 			fmt.Fprintf(os.Stderr, "重启失败: %v\n", err)
 			os.Exit(1)
 		}

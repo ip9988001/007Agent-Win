@@ -32,7 +32,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -340,6 +339,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "task_id and text are required", http.StatusBadRequest)
 		return
 	}
+	// Windows 上 task_id 会作为文件名/目录名使用：拒绝空、./..、非法字符、
+	// 控制字符、尾随点/空格、DOS 保留设备名与超长（>120）。Unix 保持既有口径。
+	if err := validateTaskID(env.TaskID); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	// 050 号：task_id 超长（>200 字符）直接 400。artifacts 目录按 task_id 建，
 	// 单个路径组件上限 255 字节，282 字符的 task_id 会建目录失败；超长 id
 	// 不进账本、不建目录。200 字符整通过。
@@ -544,11 +549,11 @@ func truncateAppended(s string) string {
 }
 
 // safeTaskID 把 task_id 清成文件名安全串（G2-23 号回执文件名用）：
-// "/"、"\"、".." 都换成 "_"，防目录穿越；空串时用 "notask"。
+// 清洗口径走平台函数 sanitizePathComponent（Unix："/"、"\"、".." → "_"；
+// Windows 另外处理 <>:"|?*、控制字符、尾随点/空格、保留设备名与长度）；
+// 空串时用 "notask"。
 func safeTaskID(taskID string) string {
-	safe := strings.ReplaceAll(taskID, "/", "_")
-	safe = strings.ReplaceAll(safe, "\\", "_")
-	safe = strings.ReplaceAll(safe, "..", "_")
+	safe := sanitizePathComponent(taskID)
 	if safe == "" {
 		safe = "notask"
 	}
@@ -733,9 +738,7 @@ func (g *Gateway) finish(it *pendingItem, panicked bool) {
 // 目录不存在时 MkdirAll；写失败只记日志，不阻塞 finish。task_id 进路径前先清掉
 // 分隔符，防目录穿越；文件里的 task_id 仍写原值。
 func writePlanState(dataDir, taskID, status string) {
-	safe := strings.ReplaceAll(taskID, "/", "_")
-	safe = strings.ReplaceAll(safe, "\\", "_")
-	safe = strings.ReplaceAll(safe, "..", "_")
+	safe := sanitizePathComponent(taskID)
 	dir := filepath.Join(dataDir, "sessions", safe)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Printf("gateway plan_state task=%s: 建目录失败: %v", taskID, err)
@@ -1056,8 +1059,8 @@ func (g *Gateway) serveRestart(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	cmd := exec.Command("systemd-run", "--on-active=2", "--unit=super-agent-restart", "systemctl", "restart", "super-agent")
-	out, err := cmd.CombinedOutput()
+	// 平台重启：Unix 保持 systemd-run 调度；Windows 经服务管理器 Stop → Start。
+	out, err := restartService()
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)

@@ -1213,18 +1213,26 @@ func TestPutBackMergesOldText(t *testing.T) {
 	}
 }
 
-// TestTaskIDTooLongRejected 是 050 号：wake 入口对超长 task_id（>200 字符）
-// 直接回 400，不建目录、不进账本；200 字符整正常通过。
+// TestTaskIDTooLongRejected 是 050 号：wake 入口对超长 task_id 直接回 400，
+// 不建目录、不进账本；上限整字符正常通过。
+// 上限走平台 helper：Unix 200 字符（050 号口径）；Windows 120 字符（文件名组件限制）。
 func TestTaskIDTooLongRejected(t *testing.T) {
 	gw, _, dir := newTestGateway(t, 2*time.Second, 5*time.Second, 100)
 	srv := httptest.NewServer(gw)
 	defer srv.Close()
+	maxLen := taskIDHardLimitForTest()
 	long282 := strings.Repeat("x", 282)
 	if code, _ := postEnvelope(t, srv, long282, "hi"); code != http.StatusBadRequest {
 		t.Fatalf("282-char task_id: got %d, want 400", code)
 	}
-	if code, _ := postEnvelope(t, srv, strings.Repeat("x", 201), "hi"); code != http.StatusBadRequest {
-		t.Fatalf("201-char task_id: got %d, want 400", code)
+	if code, _ := postEnvelope(t, srv, strings.Repeat("x", maxLen+1), "hi"); code != http.StatusBadRequest {
+		t.Fatalf("%d-char task_id: got %d, want 400", maxLen+1, code)
+	}
+	if maxLen < 200 {
+		// Windows 上限更严：200 字符（原口径下合法）在 Windows 也要 400。
+		if code, _ := postEnvelope(t, srv, strings.Repeat("x", 200), "hi"); code != http.StatusBadRequest {
+			t.Fatalf("200-char task_id: got %d, want 400", code)
+		}
 	}
 	// 超长 id 不进账本、不建目录。
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ledger.db"))
@@ -1236,15 +1244,15 @@ func TestTaskIDTooLongRejected(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM inbox_queue WHERE task_id = ?`, long282).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("long task rows = %d, err = %v, want 0", n, err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "sessions", long282)); !os.IsNotExist(err) {
-		t.Fatalf("sessions dir for long task_id exists, want none (err=%v)", err)
+	if fi, err := os.Stat(filepath.Join(dir, "sessions", long282)); err == nil {
+		t.Fatalf("sessions dir for long task_id exists: %v", fi)
 	}
-	// 200 字符整：正常通过并最终 DONE。
-	task200 := strings.Repeat("y", 200)
-	if code, r := postEnvelope(t, srv, task200, "hi"); code != 200 || r.Merged {
-		t.Fatalf("200-char task_id: code=%d merged=%v, want 200/new", code, r.Merged)
+	// 上限整字符：正常通过并最终 DONE。
+	taskOK := strings.Repeat("y", maxLen)
+	if code, r := postEnvelope(t, srv, taskOK, "hi"); code != 200 || r.Merged {
+		t.Fatalf("%d-char task_id: code=%d merged=%v, want 200/new", maxLen, code, r.Merged)
 	}
-	waitInboxStatus(t, gw.led, ledger.InboxDone, task200)
+	waitInboxStatus(t, gw.led, ledger.InboxDone, taskOK)
 }
 
 // TestPutBackSpinResendCreatesNewRow 是 G2-14 号 a 的真实路径：X1+X2 合并停放，
