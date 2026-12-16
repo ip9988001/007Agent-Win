@@ -586,3 +586,121 @@ processes: 0；listen 6262: 0；tasks: 0；svc reg key exists: False
 - 原因：本机 C: 为无盘还原系统，重启会还原整机（仓库与验收环境丢失），按任务书一律标 SKIP，未做真机重启。
 - 等效证据：`sc qc` 的 `START_TYPE : 2 AUTO_START (DELAYED)` + 第 4 步杀进程后 SCM 按 `sc failure` 于 5.2s 拉起新 PID（同一套 SCM 恢复机制 / `LocalSystem` 账户 / `svc --name` 入口 / binPath 带 `--data-dir`，不依赖交互式登录会话）。
 - 残留风险：`delayed-auto` 在真实重启后是否需要登录/延迟窗口才进入 RUNNING，需持久化 Windows VM 或实机复核。
+
+### 10.2 验收项 2：计划任务真实验收 — **PASS**
+
+#### 1) 脚本参数（读 `install/install-tasks.ps1`）
+
+- 参数：`-TaskPrefix`（默认 `sa007`）、`-InstallDir`（`C:\sa007`）、`-ExePath`、`-DataDir`（默认 `%ProgramData%\super-agent\data`）、`-EnvFile`（默认 `%ProgramData%\super-agent\.env`）、`-WrapperDir`（默认 `<InstallDir>\tasks`）、`-WorkDir`（默认 `<InstallDir>`）、`-RunAs`（默认 `SYSTEM`）、`-BackupTime` 03:30、`-RefineTime` 04:00、`-SelfEvolveTime` 04:30、`-RegistrySyncTime` 04:10、`-HeartbeatMinutes` 5、`-SkipRegistrySync`、`-KeepInProcess`、`-DryRun`、`-Uninstall`。
+- 行为：调 `super-agent.exe task-plan ...` 拿 JSON（任务名/触发器/包装脚本内容/schtasks 参数数组，来自 `internal/schedule` 纯函数）→ 写 `<WrapperDir>\<name>.cmd`（`cd /d <WorkDir>` + `SUPER_AGENT_ENV/SUPER_AGENT_ENV_FILE=<EnvFile>` + `>> <data>\logs\task-<kind>.log 2>&1`）→ `schtasks.exe /Create /TN <name> /SC DAILY|MINUTE /ST ... /MO 5 /TR <wrapper> /RU SYSTEM /RL HIGHEST /F` → 默认往 `-EnvFile` 写 `SUPER_AGENT_EXTERNAL_SCHEDULER=1`（`-KeepInProcess` 不写）。`-Uninstall`：`schtasks /Delete /F` 6 个任务 + 删包装脚本 + 从 `-EnvFile` 移除 `SUPER_AGENT_EXTERNAL_SCHEDULER` 行。
+- `super-agent.exe task-plan ...` 输出（6 任务，`-WrapperDir C:\sa007-l3-acc\wrappers -WorkDir <repo>`）：
+
+```text
+sa007-backup | DAILY | 03:30 | /Create /TN sa007-backup /SC DAILY /ST 03:30 /TR C:\sa007-l3-acc\wrappers\sa007-backup.cmd /RU SYSTEM /RL HIGHEST /F
+sa007-refine | DAILY | 04:00 | /Create /TN sa007-refine /SC DAILY /ST 04:00 /TR C:\sa007-l3-acc\wrappers\sa007-refine.cmd /RU SYSTEM /RL HIGHEST /F
+sa007-selfevolve | DAILY | 04:30 | /Create /TN sa007-selfevolve /SC DAILY /ST 04:30 /TR C:\sa007-l3-acc\wrappers\sa007-selfevolve.cmd /RU SYSTEM /RL HIGHEST /F
+sa007-registry-sync | DAILY | 04:10 | /Create /TN sa007-registry-sync /SC DAILY /ST 04:10 /TR C:\sa007-l3-acc\wrappers\sa007-registry-sync.cmd /RU SYSTEM /RL HIGHEST /F
+sa007-heartbeat | MINUTE | every 5 min | /Create /TN sa007-heartbeat /SC MINUTE /MO 5 /TR C:\sa007-l3-acc\wrappers\sa007-heartbeat.cmd /RU SYSTEM /RL HIGHEST /F
+sa007-watchdog | MINUTE | every 5 min | /Create /TN sa007-watchdog /SC MINUTE /MO 5 /TR C:\sa007-l3-acc\wrappers\sa007-watchdog.cmd /RU SYSTEM /RL HIGHEST /F
+```
+
+包装脚本（`sa007-backup.cmd` 内容，任务计划生成原文）：
+
+```bat
+@echo off
+setlocal
+cd /d "<repo>"
+set "SUPER_AGENT_ENV=C:\ProgramData\super-agent\.env"
+set "SUPER_AGENT_ENV_FILE=C:\ProgramData\super-agent\.env"
+if not exist "C:\ProgramData\super-agent\data\logs" mkdir "C:\ProgramData\super-agent\data\logs"
+"<repo>\bin\super-agent.exe" ledger-backup --data-dir C:\ProgramData\super-agent\data >> "C:\ProgramData\super-agent\data\logs\task-backup.log" 2>&1
+exit /b %ERRORLEVEL%
+```
+
+（第 5 步 `cd /d` 固定工作目录，`SUPER_AGENT_ENV` 让一次性命令读同一份 `.env`；`sa007-heartbeat.cmd` 同构，子命令为 `heartbeat-run`。）
+
+#### 2) 注册（正式 `%ProgramData%` 数据目录 + `.env`）
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-tasks.ps1 -InstallDir <repo> -WrapperDir C:\sa007-l3-acc\wrappers -WorkDir <repo>
+```
+
+```text
+[tasks OK] 已创建任务 sa007-backup（每日 03:30，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-refine（每日 04:00，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-selfevolve（每日 04:30，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-registry-sync（每日 04:10，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-heartbeat（每 5 分钟，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-watchdog（每 5 分钟，RU=SYSTEM）
+[tasks OK] 已在 C:\ProgramData\super-agent\.env 写入 SUPER_AGENT_EXTERNAL_SCHEDULER=1（重启 super-agent 服务后进程内每日循环关闭）
+[tasks RESULT] OK（6 个任务）   (exit 0)
+wrapper files: sa007-backup.cmd 616B / sa007-heartbeat.cmd 619B / sa007-refine.cmd 613B / sa007-registry-sync.cmd 633B / sa007-selfevolve.cmd 621B / sa007-watchdog.cmd 617B
+```
+
+#### 3) `schtasks /Query /V /FO LIST` 核对（注册后、触发前）
+
+| 任务 | Schedule Type | Start Time | Repeat: Every | Run As User | Task To Run | Last Result（触发前） |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sa007-backup` | Daily（Every 1 day） | 3:30:00 | Disabled | SYSTEM | `C:\sa007-l3-acc\wrappers\sa007-backup.cmd` | 267011（尚未运行） |
+| `sa007-refine` | Daily | 4:00:00 | Disabled | SYSTEM | `...\sa007-refine.cmd` | 267011 |
+| `sa007-selfevolve` | Daily | 4:30:00 | Disabled | SYSTEM | `...\sa007-selfevolve.cmd` | 267011 |
+| `sa007-registry-sync` | Daily | 4:10:00 | Disabled | SYSTEM | `...\sa007-registry-sync.cmd` | 267011 |
+| `sa007-heartbeat` | One Time Only, Minute | 17:01:00（注册时刻） | 0 Hour(s), 5 Minute(s) | SYSTEM | `...\sa007-heartbeat.cmd` | 267011 |
+| `sa007-watchdog` | One Time Only, Minute | 17:01:00 | 0 Hour(s), 5 Minute(s) | SYSTEM | `...\sa007-watchdog.cmd` | 267011 |
+
+（Logon Mode 均为 `Interactive/Background`；`Start In: N/A`；`Repeat: Until: Time: None`；`Repeat: Stop If Still Running: Disabled`。）
+
+#### 4) 逐个 `schtasks /Run /TN <name>` 手动触发（全部 `Last Result: 0`）
+
+| 任务 | `schtasks /Run` 后 `Last Result` | Last Run Time | 证据（日志 / 文件） |
+| --- | --- | --- | --- |
+| `sa007-backup` | **0** | 2026/12/16 17:02:02 | `data\backups\ledger-2026-12-16.db`（98304 B）+ `data\backup_last` = `2026-12-16`；`task-backup.log`：`backup ledger: ...\backups\ledger-2026-12-16.db (pruned 0 old)` / `ledger-backup done: ...` |
+| `sa007-heartbeat` | **0** | 2026/12/16 17:02:09 | `data\heartbeat.json`：`{"ts":"2026-12-16T17:02:09.3317082+08:00","unix":1797411729,"pid":264,"version":"v0.1.0","gateway_ok":true,"listen":"127.0.0.1:6262"}`；`task-heartbeat.log`：`heartbeat-run: wrote ...\heartbeat.json gateway_ok=true listen=127.0.0.1:6262` |
+| `sa007-watchdog` | **0** | 2026/12/16 17:02:10 | `task-watchdog.log`：`watchdog-run: timeout=0 recovered=0` |
+| `sa007-selfevolve` | **0** | 2026/12/16 17:02:27 | `task-selfevolve.log`：`selfevolve review 2026-12-16: 无信号，未调模型` / `self-evolve forge: 处理 0 个缺口（2026-12-16）` / `selfevolve-run done: date=2026-12-16 shadow=false`（正常流程，非影子） |
+| `sa007-refine` | **0** | 2026/12/16 17:02:20 | `task-refine.log`：`refine 2026-12-15: 当天无 L1 日志，跳过` / `refine-run done: date=2026-12-15 lines=0 written=0 failed=0 skipped=true`（无 L1 输入，未触发模型调用） |
+| `sa007-registry-sync` | **0** | 2026/12/16 17:02:21 | `task-registry-sync.log`：`registry-sync done: updated=0` / `registry-sync: 处理 0 条`（ProgramData 131 条 `when_to_use` 均非空，无缺失项） |
+
+> 备份文件名实际为 `ledger-YYYY-MM-DD.db`（`ledger-2026-12-16.db`），任务书写的是 `ledger-YYYYMMDD.db`，以代码/实跑为准。`heartbeat.json` 的 `pid` 是 heartbeat-run 一次性进程 PID（264），不是服务 PID；`gateway_ok=true` 表示经 `GET http://127.0.0.1:6262/sessions` 探活成功（当时服务 PID 14444 在线）。
+
+#### 5) 防双跑：`SUPER_AGENT_EXTERNAL_SCHEDULER=1` 生效 + 默认行为
+
+```text
+# .env 写入后：Get-Content %ProgramData%\super-agent\.env | Select-String SUPER_AGENT_EXTERNAL_SCHEDULER
+SUPER_AGENT_EXTERNAL_SCHEDULER=1
+
+# Restart-Service super-agent（PID 18392，17:01:18）后日志：
+2026/12/16 17:01:18 config ready: data_dir=C:\ProgramData\super-agent\data listen=127.0.0.1:6262 shadow=false env_file=C:\ProgramData\super-agent\.env
+2026/12/16 17:01:18 scheduler: external Task Scheduler mode (SUPER_AGENT_EXTERNAL_SCHEDULER=1); in-process daily loops disabled
+2026/12/16 17:01:19 registry-sync loop disabled: external scheduler enabled (task sa007-registry-sync runs `registry-sync --missing`)
+2026/12/16 17:01:19 refine loop disabled: external scheduler enabled (task sa007-refine runs `refine-run`)
+2026/12/16 17:01:19 self-evolve loop disabled: external scheduler enabled (task sa007-selfevolve runs `selfevolve-run`)
+2026/12/16 17:01:19 backup loop disabled: external scheduler enabled (task sa007-backup runs `ledger-backup`)
+2026/12/16 17:01:19 gateway ready: listening 127.0.0.1:6262 (POST /wake), session=sa-20261216T090119Z-763324
+# GET / -> 200；GET /sessions -> 200
+```
+
+- 默认行为（**未设置** 开关时的首启 17:00:40 日志，服务启动时 `.env` 尚无该行）：
+
+```text
+2026/12/16 17:00:41 refine loop started: daily 04:00 Beijing, model=deepseek-flash
+2026/12/16 17:00:41 self-evolve loop started: daily 04:30 Beijing, rebuild Sunday 04:30
+2026/12/16 17:00:41 backup loop started: daily 03:30 Beijing
+2026/12/16 17:00:41 gateway ready: listening 127.0.0.1:6262 (POST /wake), session=sa-20261216T090041Z-04a513
+```
+
+  （registry-sync 进程内循环默认在 `externalSched=false` 分支启动 goroutine，无 `started` 日志行；4 个每日循环全部由进程内接管。）单测 `TestExternalSchedulerEnabled`（`cmd/super-agent/oneshot_test.go`）覆盖 `1/true/yes/on` → true、`0/false/""` → false。
+
+#### 6) 卸载清理
+
+```text
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-tasks.ps1 -WrapperDir C:\sa007-l3-acc\wrappers -Uninstall
+# [tasks OK] 已删除任务 sa007-backup / sa007-refine / sa007-selfevolve / sa007-registry-sync / sa007-heartbeat / sa007-watchdog
+# [tasks OK] 已从 C:\ProgramData\super-agent\.env 移除 SUPER_AGENT_EXTERNAL_SCHEDULER
+# [tasks RESULT] UNINSTALLED   (exit 0)
+tasks remaining: 0；wrappers remaining: 0；scheduler line in .env: 0
+```
+
+- `.env` 最终 sha256 = `5835BAA2…E97C`（与合入本地密钥后一致：`install-tasks.ps1` 追加的开关行被 `-Uninstall` 精确移除，其余 26 个键行不变）。
+- 说明：`uninstall-service.ps1` 不清任务（按设计），任务由 `install-tasks.ps1 -Uninstall` 清理；两项合并后无残留。
+- **未发现 bug**（本轮项 1/2 未触发代码修改）。
