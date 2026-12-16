@@ -1,0 +1,449 @@
+# L3 报告：Windows Service 化 / 计划任务 / 升级回滚 / 对照 Linux 回归
+
+分支：`feat/windows-native`（未 push，未改 `main`）；基线：`138ae97`（L2 收尾，工作区干净）。
+
+```
+dcc2f40 feat(windows): SCM service mode, one-shot scheduler commands, task plan, heartbeat and health gate
+9e2b9f3 feat(windows): service, scheduled-task and upgrade-rollback PowerShell scripts
+014c540 ci: windows+linux test matrix; extend verify-windows with L3 checks
+`docs 提交（HEAD）` docs: L3 status and report (STATUS.md, L3-REPORT.md, README.md)
+```
+
+> 仓库根已有 tracked `report.md`，Windows 文件系统大小写不敏感，本报告命名为 `L3-REPORT.md`（同 L1/L2）。
+
+---
+
+## 1. 结论一览（对照 L3 验收任务书）
+
+| L3 验收项 | 结果 |
+| --- | --- |
+| Windows Service 化（SCM handler；Stop/Shutdown 走现有优雅关停） | ✅ `internal/winservice` + `super-agent.exe svc --name <服务名>`；`main.go` 抽 `runDaemon(ctx,...)`，SCM Stop 取消 ctx → `srv.Shutdown`(5s)+`srv.Close`+`gw.Stop()`+取消后台循环+关闭账本/日志。**本机注册临时服务 `sa007-l3-test` 实跑**：启动 → WebUI `/` 200、`/sessions` 200 → Stop 后日志 `stop requested` / `shutting down...` / `stopped`、进程退出、端口释放 → 删除 |
+| 安装/卸载脚本（`sc create` 带 `svc`、`sc failure` 崩溃重启、`delayed-auto`、LocalSystem/可配账户、服务 Environment） | ✅ `install/install-service.ps1`（`-DryRun`/`-Uninstall`/`-ServiceAccount`/`-ExternalScheduler`/`-NoStart`）+ `install/uninstall-service.ps1`。实跑 `sc qc`：`START_TYPE : 2 AUTO_START (DELAYED)`、`SERVICE_START_NAME : LocalSystem`、binPath=`"...\super-agent.exe svc --name sa007-l3-test --data-dir ... --listen 127.0.0.1:51041`；`sc qfailure`：`RESET_PERIOD 86400` + 4 条 `RESTART`（5000/5000/5000/60000 ms） |
+| 计划任务（backup 03:30 / refine 04:00 / selfevolve 04:30 / 心跳与 watchdog） | ✅ 一次性子命令 `ledger-backup`/`refine-run`/`selfevolve-run`/`watchdog-run`/`heartbeat-run`（+既有 `registry-sync`）；`super-agent task-plan`（`internal/schedule` 纯函数 + 单测）生成任务定义；`install/install-tasks.ps1` 注册 6 任务。**实跑临时任务 `sa007-l3-test-*`**：`schtasks /Query /V` 显示 backup 每日 03:30（Next 2026/12/17 3:30）、heartbeat 每 5 分钟；`/Run` 触发 heartbeat/backup/watchdog/selfevolve 全部 `Last Result: 0`，产物见 §3.4 |
+| 双跑竞态开关 | ✅ `SUPER_AGENT_EXTERNAL_SCHEDULER=1`：守护进程读到此开关后**不启动** registry-sync / refine / selfevolve / backup 四个进程内循环，一次性任务成为唯一执行者；默认未设置时行为不变（Linux 不变）。`install-tasks.ps1` 默认写入该键（`-KeepInProcess` 可保留进程内循环）。实跑服务日志 4 行 `... loop disabled: external scheduler enabled` |
+| 心跳 | ✅ `internal/heartbeat`：`<data>/heartbeat.json`（`ts`/`unix`/`pid`/`version`/`gateway_ok`/`listen`，临时文件 + rename 原子写）；`heartbeat-run` 同时探 `GET <listen>/sessions`。实跑产出 `{"ts":"2026-12-16T16:17:03.9621294+08:00","unix":1797409023,"pid":19252,"version":"v0.1.0","gateway_ok":true,"listen":"127.0.0.1:51041"}` |
+| 升级回滚 | ✅ `install/upgrade-rollback.ps1`：停服→备份 exe+data 关键文件→替换→启动→健康门（优先 `health-gate`，回落 PS HTTP）→失败自动回滚。**实跑**：坏 exe（文本文件）升级 → `sc start` 报 error 216 → 自动回滚 → 旧 exe sha256 还原、服务 Running、HTTP 200、exit 2（5.4s）；好 exe 升级 → exit 0、`-Keep 1` 清理旧回滚包 |
+| 对照 Linux 回归测试 | ✅ `.github/workflows/ci.yml`：`ubuntu-latest` + `windows-latest` 矩阵跑 `go build ./...` / `go vet ./...` / `go test ./... -count=1`；平台无关单测：`internal/winservice`（生命周期/回滚决策/HTTP 健康）、`internal/schedule`（任务参数）、`internal/heartbeat`、`internal/watchdog`、`internal/selfevolve`、`cmd/super-agent`；Windows 专属单测 `svc_windows_test.go`（假 `svc.ChangeRequest` 通道驱动 handler）、`paths_windows_test.go`（`fanoutWriter`） |
+| 验收：`verify-windows.ps1` | ✅ 24 项 PASS / 0 FAIL（原 16 项不变 + L3 8 项）；`go test ./... -count=1` **23 个有测试包全 ok，0 FAIL**；windows/linux build、vet 全 exit 0 |
+| 文档 | ✅ `README.md`（支持系统表删“原生编不过/请用 WSL2”，改为原生安装/服务化/任务/升级/验收指引）、`STATUS.md`（L3 段）、本报告 |
+
+---
+
+## 2. Windows Service 化
+
+### 2.1 代码结构
+
+- **`internal/winservice/lifecycle.go`（平台无关）**：`Lifecycle{Run func(ctx), Grace, Logf}.Execute(stop <-chan struct{}, notify func(State)) error`
+  - `stop` 收到信号（SCM Stop/Shutdown 或测试注入）→ `notify(StateStopPending)` → `cancel()` → 等 `Run` 收尾（默认宽限 30s）→ `notify(StateStopped)`，返回 nil；
+  - `Run` 在 stop 之前返回 → `ErrRunExited`（panic 也会被 recover 记日志后按 `ErrRunExited` 返回）；宽限超时 → `ErrStopTimeout`；`stop=nil` 表示永不停止。
+  - 单测 `lifecycle_test.go`：正常停止状态序列 `starting→running→stop-pending→stopped`、主体提前退出、panic、宽限超时、已关闭 stop、nil Run、`State.String()`。
+- **`internal/winservice/svc_windows.go`（`//go:build windows`）**：`Run(name, lc)` 调 `svc.Run(name, &handler{lc})`；`handler.Execute` 把 `svc.Stop/svc.Shutdown` 关掉 stop 通道、`svc.Interrogate` 回报 `c.CurrentStatus`、状态回调映射到 `svc.Status{Running, Accepts: Stop|Shutdown}` / `StopPending{CheckPoint:1, WaitHint:30000}`；主体退出时返回 `(false, 1)`（非零退出码触发 SCM 恢复动作），正常停止返回 `(false, 0)`。`svc_other.go` 非 Windows 返回 `ErrUnsupported`。
+- **`cmd/super-agent/service.go`**：`runServiceCmd`（`svc --name <服务名> [--data-dir] [--listen] [--shadow]`），把 `runDaemon` 包进 `Lifecycle.Run`，SCM 的 `--name` 必须与 `sc create` 注册名一致。
+- **`cmd/super-agent/main.go`**：原 `main()` 里从 `config.Load()` 到关闭的整段守护进程主体抽成 `runDaemon(ctx, shadowFlag, dataDirFlag, listenFlag)`；交互式 `main` 传 `context.Background()`（行为不变，Ctrl+C / Unix SIGINT/SIGTERM/SIGHUP 逻辑原样保留在 `select` 里）；信号等待改为 `select { case <-ctx.Done(): ... case sig := <-stop: ... }`。
+- **收尾对齐**（`runDaemon` 尾部）：`stop requested` 日志 → `srv.Shutdown(5s)` → `srv.Close()` → `gw.Stop()` → `stopped` → defer 链：`refineCancel()`（`refineCtx` 现在派生自 `ctx`，一并停掉 refine/selfevolve/registry watcher/backup 循环）→ `sem.Close()` → `ledger.Close()` → `closeLog()`。
+- **日志**：`setupLogging(dataDir)` 改为返回 `close func()`（Unix no-op），`defer closeLog()`。**实跑发现的 bug**：服务（SCM 启动，stderr 无效）下原 `io.MultiWriter(os.Stderr, f)` 在写 stderr 失败时短路，`super-agent.log` 为 0 字节；改为 `fanoutWriter`（先写 stderr 忽略错误、再写文件，文件写失败才报错），并加 `paths_windows_test.go` 3 个用例。
+- 普通 `super-agent.exe` 行为：未加 `svc` 子命令时路径完全不变；新子命令在 `main()` 里 `dispatchOneShot` 分发。
+
+### 2.2 安装脚本（`install/install-service.ps1`）
+
+```powershell
+# DryRun 打印的完整计划（实跑）
+sc.exe create super-agent binPath= "C:\sa007\bin\super-agent.exe" svc --name super-agent --data-dir "C:\ProgramData\super-agent\data" start= delayed-auto DisplayName= 007 super-agent obj= LocalSystem
+sc.exe failure super-agent reset= 86400 actions= restart/5000/restart/5000/restart/5000/restart/60000
+sc.exe failureflag super-agent 1
+# 服务专属 Environment（HKLM\SYSTEM\CurrentControlSet\Services\<name>\Environment, REG_MULTI_SZ）：
+#   SUPER_AGENT_ENV=<EnvFile>; SUPER_AGENT_ENV_FILE=<EnvFile>; PATH=<机器级 PATH + System32>
+#   SUPER_AGENT_SHELL/SUPER_AGENT_BASH=<探测到的 Git Bash bash.exe>；-ExternalScheduler 时 SUPER_AGENT_EXTERNAL_SCHEDULER=1
+```
+
+- 幂等：服务已存在 → 停 → `sc delete` → 等注册表键消失 → 重建；`-NoStart` 可只注册；`-ServiceAccount LocalSystem|LocalService|NetworkService|<账户>`（自定义账户配 `-ServicePassword`）。
+- 卸载：`install/uninstall-service.ps1 -ServiceName <名> [-DryRun]` → 转调 `install-service.ps1 -Uninstall`（stop → 等 STOPPED → delete → 等 `sc query` 返回 1060）。
+- LocalSystem 的 PATH 说明：服务 Environment 写入 `Machine PATH`（缺 `C:\Windows\System32`/`C:\Windows` 时自动补前缀），并把探测到的 Git Bash 写进 `SUPER_AGENT_SHELL`/`SUPER_AGENT_BASH`，绕开“服务不读用户 PATH”的坑。
+
+### 2.3 本机实跑（隔离目录 `C:\sa007-l3-test`，临时服务名 `sa007-l3-test`，未重启机器）
+
+> 隔离方式与 L2 `verify-windows.ps1` 相同：在 `C:\sa007-l3-test\src` 建**源码隔离副本**，仅副本里把 `prompt.MustLoad()` 的 `log.Fatalf` 降级为 `log.Printf`（本机无 `PROMPT_KEY`，真实 `.env` 未读）；用 `install/seed-data`（131:131）做隔离数据；隔离 `.env`：`SHADOW_MODE=1`、`ALLOW_SHADOW=1`、假 `DEEPSEEK_API_KEY`、`MODE=safe`、`LISTEN_ADDR=127.0.0.1:51041`。仓库源码与真实 `%ProgramData%\super-agent\{.env,data}` 零改动。
+
+`install-service.ps1 -ServiceName sa007-l3-test -InstallDir C:\sa007-l3-test\inst -DataDir C:\sa007-l3-test\data -EnvFile C:\sa007-l3-test\super-agent.env -Listen 127.0.0.1:51041 -ExternalScheduler` 实跑摘录：
+
+```
+[service OK] sc create sa007-l3-test OK（start= delayed-auto, obj= LocalSystem）
+[service OK] 崩溃恢复动作已设置：reset=86400s actions=restart/5000/restart/5000/restart/5000/restart/60000
+[service OK] 服务 Environment 已写入（6 项；PATH 长度 336；GitBash=C:\tools\PortableGit\bin\bash.exe）
+[service OK] 服务已启动：sa007-l3-test
+[SC] QueryServiceConfig SUCCESS
+        START_TYPE         : 2   AUTO_START  (DELAYED)
+        BINARY_PATH_NAME   : C:\sa007-l3-test\inst\bin\super-agent.exe svc --name sa007-l3-test --data-dir C:\sa007-l3-test\data --listen 127.0.0.1:51041
+        SERVICE_START_NAME : LocalSystem
+[SC] QueryServiceConfig2 SUCCESS
+        RESET_PERIOD (in seconds)    : 86400
+        FAILURE_ACTIONS              : RESTART -- Delay = 5000 milliseconds.
+                                       RESTART -- Delay = 5000 milliseconds.
+                                       RESTART -- Delay = 5000 milliseconds.
+                                       RESTART -- Delay = 60000 milliseconds.
+[service RESULT] OK（started=running）
+```
+
+服务运行验证（SCM 启动，LocalSystem）：
+
+```
+ready=True  GET /sessions=200  GET /=200
+Win32_Service: State=Running  ProcessId=13208
+# C:\sa007-l3-test\data\logs\super-agent.log（实跑修复后 10508 字节）：
+2026/12/16 16:16:20 config ready: data_dir=C:\sa007-l3-test\data listen=127.0.0.1:51041 shadow=true env_file=C:\sa007-l3-test\super-agent.env
+2026/12/16 16:16:20 scheduler: external Task Scheduler mode (SUPER_AGENT_EXTERNAL_SCHEDULER=1); in-process daily loops disabled
+2026/12/16 16:16:20 registry ready: 131 entries
+2026/12/16 16:16:20 registry-sync loop disabled: external scheduler enabled (task sa007-registry-sync runs `registry-sync --missing`)
+2026/12/16 16:16:20 refine loop disabled: external scheduler enabled (task sa007-refine runs `refine-run`)
+2026/12/16 16:16:20 self-evolve loop disabled: external scheduler enabled (task sa007-selfevolve runs `selfevolve-run`)
+2026/12/16 16:16:20 backup loop disabled: external scheduler enabled (task sa007-backup runs `ledger-backup`)
+2026/12/16 16:16:20 gateway ready: listening 127.0.0.1:51041 (POST /wake), session=sa-20261216T081620Z-0460b0
+```
+
+`Stop-Service -Name sa007-l3-test` 后（SCM Stop → ctx 取消 → 优雅关停）：
+
+```
+after Stop-Service: State=Stopped oldPid=13208 oldAlive=False
+leftover sa007-l3-test processes: 0
+listening on 51041: 0
+2026/12/16 16:16:35 stop requested (service control / context canceled)
+2026/12/16 16:16:35 shutting down...
+2026/12/16 16:16:35 stopped
+```
+
+> 首次实跑时 `super-agent.log` 为 0 字节：服务进程 stderr 无效导致 `io.MultiWriter` 在写文件前短路。已改为 `fanoutWriter` + 单测，重建后日志正常写入（上面的 10508 字节即修复后输出）。
+
+---
+
+## 3. 计划任务
+
+### 3.1 双跑竞态：明确采用“外部调度开关”模式
+
+- **默认（未设置 `SUPER_AGENT_EXTERNAL_SCHEDULER`）**：保持原有进程内循环（`registry-sync` 04:10、`refine` 04:00、`selfevolve` 04:30、`backup` 03:30），Linux systemd 行为零变化。
+- **外部计划任务模式（`SUPER_AGENT_EXTERNAL_SCHEDULER=1/true/yes/on`，可在 `.env` 或进程/服务 Environment）**：`runDaemon` 启动时**不启动**上述 4 个进程内循环，只打印 4 行 `... loop disabled: external scheduler enabled`；计划任务的一次性命令是唯一执行者。
+- `install/install-tasks.ps1` 默认把 `SUPER_AGENT_EXTERNAL_SCHEDULER=1` 写进 `-EnvFile`（有旧值则改写为 1），**重启服务后生效**；`-Uninstall` 移除该行；`-KeepInProcess` 不写开关（保留进程内循环，任务仅作兜底；两边都共用日期 marker 去重，但相邻窗口极端并发仍可能各跑一次，不推荐，脚本会 WARN）。
+- 一次性命令自身也遵守 marker 去重：`selfevolve.Loop.RunOnce` 对 review/forge/rebuild 当天已跑过的项跳过；`BackupLedgerOnce`/`MarkRefineDone` 与循环同口径写 `backup_last`/`refine_last`。
+
+### 3.2 新增一次性子命令（`cmd/super-agent/oneshot.go` / `taskplan.go`）
+
+| 子命令 | 作用 | 复用的既有逻辑 |
+| --- | --- | --- |
+| `ledger-backup --data-dir <d>` | 热备 `ledger.db` → `<d>/backups/ledger-YYYYMMDD.db`，留 7 天，写 `backup_last` | `watchdog.BackupLedger` + 新增 `BackupLedgerOnce` |
+| `refine-run --data-dir <d> [--date]` | 精炼前一天 L1 进 Wiki；影子模式/无 key 拒绝；成功写 `refine_last` | `watchdog.RefineDaily(…, lc.RefineL1)` + 新增 `MarkRefineDone` |
+| `selfevolve-run --data-dir <d> [--date] [--shadow]` | 自查 + 锻造（有模型时）+ 周日重建；marker 当天已跑跳过；影子只记日志 | `selfevolve.Loop.RunOnce`（新增）→ `ReviewDaily` / `runForge` / `RebuildWeekly` |
+| `watchdog-run --data-dir <d>` | 超时未终态 RUNNING → TIMEOUT + 补失败回执 | `gateway.WatchdogSweep`（与 `cmd/gateway-watchdog` 同一实现） |
+| `heartbeat-run --data-dir <d> [--listen] [--no-probe]` | 写 `<d>/heartbeat.json`（时间戳 + 版本 + PID + 网关探活 `gateway_ok`） | 新增 `internal/heartbeat`；`probeGateway` 探 `GET <listen>/sessions` |
+| `health-gate --url <u> --timeout <s> [--interval]` | 升级健康门：`GET /sessions` 与 `/` 均 200；exit 0 健康 / 3 不健康 / 2 参数错 | 新增 `winservice.DecideUpgrade` + `HTTPHealth` |
+| `task-plan --exe … --data-dir … --env-file …` | 输出计划任务定义 JSON（stdout） | 新增 `internal/schedule.Plan` |
+
+### 3.3 `install/install-tasks.ps1` 与任务定义
+
+- 调 `super-agent.exe task-plan` 拿 JSON（`tasks[].{name,trigger,time,every_minutes,wrapper,wrapper_content,log,schtasks_args}`），落盘 cmd 包装脚本并逐个 `schtasks.exe @args`。
+- 包装脚本（以 backup 为例，`cd /d <WorkDir>` + 固定 `SUPER_AGENT_ENV` + 追加日志）：
+
+```bat
+@echo off
+setlocal
+cd /d "C:\sa007"
+set "SUPER_AGENT_ENV=C:\ProgramData\super-agent\.env"
+set "SUPER_AGENT_ENV_FILE=C:\ProgramData\super-agent\.env"
+if not exist "C:\ProgramData\super-agent\data\logs" mkdir "C:\ProgramData\super-agent\data\logs"
+"C:\sa007\bin\super-agent.exe" ledger-backup --data-dir C:\ProgramData\super-agent\data >> "C:\ProgramData\super-agent\data\logs\task-backup.log" 2>&1
+exit /b %ERRORLEVEL%
+```
+
+| 任务名（前缀默认 `sa007`） | 触发器 | 命令参数 | 包装脚本 / 日志 |
+| --- | --- | --- | --- |
+| `sa007-backup` | 每日 03:30 | `ledger-backup --data-dir <d>` | `<tasks>/sa007-backup.cmd` → `logs/task-backup.log` |
+| `sa007-refine` | 每日 04:00 | `refine-run --data-dir <d>` | `…/sa007-refine.cmd` → `logs/task-refine.log` |
+| `sa007-selfevolve` | 每日 04:30 | `selfevolve-run --data-dir <d>` | `…/sa007-selfevolve.cmd` → `logs/task-selfevolve.log` |
+| `sa007-registry-sync` | 每日 04:10 | `--data-dir <d> registry-sync --missing`（全局 flag 在子命令前） | `…/sa007-registry-sync.cmd` → `logs/task-registry-sync.log` |
+| `sa007-heartbeat` | 每 5 分钟（`/SC MINUTE /MO 5`） | `heartbeat-run --data-dir <d>` | `…/sa007-heartbeat.cmd` → `logs/task-heartbeat.log` |
+| `sa007-watchdog` | 每 5 分钟 | `watchdog-run --data-dir <d>` | `…/sa007-watchdog.cmd` → `logs/task-watchdog.log` |
+
+`schtasks` 参数示例：`/Create /TN sa007-backup /SC DAILY /ST 03:30 /TR <wrapper> /RU SYSTEM /RL HIGHEST /F`。可选参数：`-TaskPrefix`（临时名，如 `sa007-l3-test`）、`-BackupTime/-RefineTime/-SelfEvolveTime/-RegistrySyncTime`、`-HeartbeatMinutes`、`-RunAs`、`-SkipRegistrySync`、`-KeepInProcess`、`-DryRun`、`-Uninstall`。
+
+### 3.4 本机实跑（临时前缀 `sa007-l3-test`，隔离 data/env，SYSTEM 账户）
+
+`install-tasks.ps1 -TaskPrefix sa007-l3-test -ExePath C:\sa007-l3-test\inst\bin\super-agent.exe -DataDir C:\sa007-l3-test\data -EnvFile C:\sa007-l3-test\super-agent.env -WrapperDir C:\sa007-l3-test\tasks -WorkDir C:\sa007-l3-test`：
+
+```
+[tasks OK] 已创建任务 sa007-l3-test-backup（每日 03:30，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-l3-test-refine（每日 04:00，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-l3-test-selfevolve（每日 04:30，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-l3-test-registry-sync（每日 04:10，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-l3-test-heartbeat（每 5 分钟，RU=SYSTEM）
+[tasks OK] 已创建任务 sa007-l3-test-watchdog（每 5 分钟，RU=SYSTEM）
+[tasks OK] 已在 C:\sa007-l3-test\super-agent.env 写入 SUPER_AGENT_EXTERNAL_SCHEDULER=1（重启 super-agent 服务后进程内每日循环关闭）
+[tasks RESULT] OK（6 个任务）
+```
+
+`schtasks /Query /TN … /V /FO LIST` 实跑（节选）：
+
+```
+TaskName:            \sa007-l3-test-backup
+Next Run Time:       2026/12/17 3:30:00
+Status:              Ready
+Task To Run:         C:\sa007-l3-test\tasks\sa007-l3-test-backup.cmd
+Run As User:         SYSTEM
+Schedule Type:       Daily
+Start Time:          3:30:00
+
+TaskName:            \sa007-l3-test-heartbeat
+Next Run Time:       2026/12/16 16:21:00
+Status:              Ready
+Task To Run:         C:\sa007-l3-test\tasks\sa007-l3-test-heartbeat.cmd
+Run As User:         SYSTEM
+Schedule Type:       One Time Only, Minute
+Start Time:          16:16:00
+Repeat: Every:       0 Hour(s), 5 Minute(s)
+```
+
+`schtasks /Run` 触发 4 个任务（此时服务在运行）→ 12 秒后检查：**4 个任务 `Last Result: 0`**，产物：
+
+```
+heartbeat.json:
+{ "ts": "2026-12-16T16:17:03.9621294+08:00", "unix": 1797409023, "pid": 19252,
+  "version": "v0.1.0", "gateway_ok": true, "listen": "127.0.0.1:51041" }
+
+data\backups\ledger-2026-12-16.db   98304 bytes   2026/12/16 16:17:04
+data\backup_last = 2026-12-16
+
+task-heartbeat.log:  heartbeat-run: wrote C:\sa007-l3-test\data\heartbeat.json gateway_ok=true listen=127.0.0.1:51041
+task-backup.log:     backup ledger: C:\sa007-l3-test\data\backups\ledger-2026-12-16.db (pruned 0 old)
+                     ledger-backup done: C:\sa007-l3-test\data\backups\ledger-2026-12-16.db
+task-watchdog.log:   watchdog-run: timeout=0 recovered=0
+task-selfevolve.log: self-evolve shadow: 本应跑review（2026-12-16），影子模式不执行、不写账本
+                     selfevolve-run done: date=2026-12-16 shadow=true
+
+schtasks /Query 汇总：heartbeat LastResult=0 NextRun=2026/12/16 16:21:00；backup LastResult=0 NextRun=2026/12/17 3:30:00；
+                      watchdog LastResult=0 NextRun=2026/12/16 16:21:00；selfevolve LastResult=0 NextRun=2026/12/17 4:30:00
+```
+
+> `refine-run` / `registry-sync` 任务已注册并核对触发器，但**未触发**（它们需要真实模型 Key；隔离环境用假 Key，会外呼失败；一次性命令的代码路径由 `Task-plan` 单测 + `RefineDaily` 既有单测 + `selfevolve.RunOnce` 单测覆盖）。
+
+卸载实跑（`install-tasks.ps1 -Uninstall -TaskPrefix sa007-l3-test …`）：
+
+```
+[tasks OK] 已删除任务 sa007-l3-test-backup / -refine / -selfevolve / -registry-sync / -heartbeat / -watchdog
+[tasks OK] 已从 C:\sa007-l3-test\super-agent.env 移除 SUPER_AGENT_EXTERNAL_SCHEDULER
+[tasks RESULT] UNINSTALLED
+remaining sa007-l3-test tasks: 0 ; wrapper files left: 0 ; SUPER_AGENT_EXTERNAL_SCHEDULER lines in env: 0
+```
+
+---
+
+## 4. 升级回滚
+
+### 4.1 `install/upgrade-rollback.ps1` 流程
+
+1. `sc stop <ServiceName>` 等 `STOPPED`（30s；失败则不做任何替换直接 exit 1）。
+2. 建回滚包 `<RollbackRoot>\<yyyyMMdd-HHmmss>\`（同名追加 `-2`）：`exe\super-agent.exe`（当前 exe）、`data\{ledger.db,ledger.db-wal,ledger.db-shm,session-state.json,registry\,index\,memory\}`、`meta.json`（`exe_before`/`exe_new` sha256、`env_sha256`、`data_backed`、`restore_data`）。
+3. `Copy-Item -NewExe → ExePath`。
+4. `sc start` → 健康门：`GET <HealthUrl>/sessions` 与 `GET <HealthUrl>/` 均 200（优先 `<ExePath> health-gate --url … --timeout …`，退出码 0=健康/3=不健康/其他或无法启动 → 回落 PowerShell HTTP 轮询；服务进入 STOPPED 立即判不健康）。
+5. 健康 → **commit**：清理旧回滚包至 `-Keep`（默认 5），`[upgrade RESULT] OK`，exit 0。
+6. 不健康 → **rollback**：停服务 → 还原 `exe\super-agent.exe`（`-RestoreData` 时还原 data 关键文件）→ 启服务 → 再健康门 → `[upgrade RESULT] ROLLED_BACK` exit 2 / `ROLLBACK_FAILED` exit 1。
+7. 决策纯函数 `Resolve-UpgradeStep`：`new+健康→commit`、`new+不健康→rollback`、`rollback+健康→rolled-back`、`rollback+不健康→rollback-failed`；`-SelfTest` 自检 4 个分支。
+8. **回滚边界**：SQLite 迁移只做幂等 `ALTER TABLE ADD COLUMN`（L1/L2 已确认），旧 exe 能读新库，因此默认只回滚 exe、不回滚 data；需要整文件还原 data 时显式 `-RestoreData`。`.env` 不入回滚包、升级不改 `.env`（只记 sha256）。
+
+### 4.2 本机实跑
+
+**(a) 坏 exe 升级 → 自动回滚**（`-NewExe C:\sa007-l3-test\bad\super-agent.exe`，内容为文本，非法 PE；`-HealthTimeoutSec 10`）：
+
+```
+[upgrade] 1) 停服务 sa007-l3-test ...
+[upgrade] 2) 备份当前 exe 与 data 关键文件 ...
+[upgrade OK] 回滚包：C:\sa007-l3-test\rollback\20261216-161735（exe sha256=927FD0924EB59546B6553983C90E468C024466FB9AAF51B840CE6EB1F90A8E3F，data 备份项=…）
+[upgrade] 3) 替换 exe：C:\sa007-l3-test\bad\super-agent.exe → C:\sa007-l3-test\inst\bin\super-agent.exe
+[upgrade] 4) 启服务并健康门（≤10s）...
+[upgrade WARN] 服务未进入 RUNNING（当前 STOPPED）：[SC] StartService FAILED with error 216.
+[upgrade WARN] 新版本健康门未通过（startOk=False healthOk=False），开始自动回滚 ...
+[upgrade OK] 回滚成功：旧版本 exe 已还原并在运行（http://127.0.0.1:51041；exe sha256=927FD0924EB59546B6553983C90E468C024466FB9AAF51B840CE6EB1F90A8E3F；data 是否还原=False）
+[upgrade RESULT] ROLLED_BACK（rollback_pkg=C:\sa007-l3-test\rollback\20261216-161735）
+upgrade(bad) exit=2 elapsed=5.4s
+POST service State=Running http=200 exe sha256=927FD0924EB59546B6553983C90E468C024466FB9AAF51B840CE6EB1F90A8E3F restored=True
+回滚包内容：20261216-161735/{data\{index,memory,registry,ledger.db}, exe\super-agent.exe, meta.json}
+```
+
+**(b) 好 exe 升级 → commit + 保留策略（`-Keep 1`）**：
+
+```
+[upgrade OK] 回滚包：C:\sa007-l3-test\rollback\20261216-161759（exe sha256=927FD092…E3F，data 备份项=ledger.db,registry\,index\,memory\）
+[upgrade OK] 升级成功：新版本健康（http://127.0.0.1:51041；exe sha256=287143F9…5280）
+[upgrade] 已清理旧回滚包 20261216-161735
+[upgrade RESULT] OK（rollback_pkg=C:\sa007-l3-test\rollback\20261216-161759）
+upgrade(good) exit=0
+POST service State=Running http=200 ; rollback dirs after -Keep 1: 1
+```
+
+**健康门 CLI 实跑**：`super-agent.exe health-gate --url http://127.0.0.1:51041 --timeout 5` → `health-gate: OK ... exit=0`；`--url http://127.0.0.1:1 --timeout 2 --interval 500ms` → `exit=3`。
+
+---
+
+## 5. 对照 Linux 的回归测试 / CI
+
+### 5.1 CI（`.github/workflows/ci.yml`，仓库原先没有 `.github/`）
+
+```yaml
+jobs:
+  build-test:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest] } }
+    env: { GOFLAGS: -mod=readonly }
+    steps: checkout@v4 → setup-go@v5 (go-version-file: go.mod, cache: false)
+           → go build ./... → go vet ./... → go test ./... -count=1
+```
+
+### 5.2 新增单测（均不真改系统）
+
+| 包 | 文件 | 覆盖 |
+| --- | --- | --- |
+| `internal/winservice` | `lifecycle_test.go`、`upgrade_test.go`（平台无关）；`svc_windows_test.go`（windows） | 生命周期（注入 stop 通道：状态序列/提前退出/panic/宽限超时/已关闭 stop/nil Run）；`DecideUpgrade`（首次成功、重试后成功、始终失败→rollback、ctx 取消→rollback、nil health）+ `HTTPHealth` httptest mock（/sessions 与 / 均 200 才健康）；Windows handler 用假 `chan svc.ChangeRequest` 驱动 Stop/Interrogate（不依赖 SCM） |
+| `internal/schedule` | `schedule_test.go` | 6 任务名/顺序、触发器（03:30/04:00/04:30/04:10、心跳与 watchdog `MINUTE/MO 5`）、`schtasks_args`、包装脚本内容（`cd /d`、`SUPER_AGENT_ENV`、exe 参数、registry-sync 全局 flag 顺序、日志重定向、exit code 透传）、前缀/跳过/间隔/时间覆盖、含空格路径 `/TR` 加引号、校验错误（时间/间隔/引号） |
+| `internal/heartbeat` | `heartbeat_test.go` | `heartbeat.json` 字段齐全、RFC3339Nano 可解析、覆盖写、无 `.tmp` 残留、空目录报错 |
+| `internal/watchdog` | `watchdog_test.go`（追加） | `BackupLedgerOnce`（备份 + `backup_last` 当天标记；ctx 取消不备份不写标记）、`MarkRefineDone` 标记内容 |
+| `internal/selfevolve` | `selfevolve_test.go`（追加） | `RunOnce`：窗口外也跑、写 `selfevolve_last`/`selfevolve_rebuild_last`、重复触发当天跳过不双跑、影子模式不写 marker |
+| `cmd/super-agent` | `oneshot_test.go`、`paths_windows_test.go`（windows） | `externalSchedulerEnabled`（1/true/yes/on/大小写/默认 false）、`probeGateway`（200 true、503 false、非法地址 false）；`fanoutWriter`（stderr 失败不阻断文件、双写、文件错误上报） |
+
+### 5.3 `verify-windows.ps1` 扩展（原 16 项不变 + L3 8 项 = 24 项）
+
+- 第 2 节关键单测列表追加：`internal/winservice`、`internal/schedule`、`internal/heartbeat`、`internal/selfevolve`、`internal/watchdog`、`cmd/super-agent`（仍是 1 个检查项）。
+- 新增第 5 节（全部只读 / 隔离临时路径，不注册服务/任务、不碰真实 `.env`）：
+  1. `install-service.ps1 -DryRun`（含 `delayed-auto`、`sc.exe failure`）
+  2. `uninstall-service.ps1 -DryRun`（含 `sc.exe delete`）
+  3. `task-plan` → 6 任务定义（名称/触发器时间/命令/`/SC MINUTE /MO 5`）
+  4. `health-gate` 死端口 → exit 3
+  5. `install-tasks.ps1 -DryRun`（6 任务 + `SUPER_AGENT_EXTERNAL_SCHEDULER=1`）
+  6. `upgrade-rollback.ps1 -DryRun`
+  7. `upgrade-rollback.ps1 -SelfTest`（健康失败→rollback 等 4 分支）
+  8. `go test -count=1 ./internal/winservice ./internal/schedule ./internal/heartbeat ./internal/selfevolve ./internal/watchdog ./cmd/super-agent`
+
+**实跑输出（`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\verify-windows.ps1` 汇总段）**：
+
+```
+总计 24 项，PASS 24，FAIL 0
+[VERIFY RESULT] PASS   (exit 0)
+```
+
+其中第 5 节逐项：
+
+```
+[PASS] install-service.ps1 -DryRun (sc create/failure/delayed-auto)
+[PASS] uninstall-service.ps1 -DryRun (sc stop/delete)
+[PASS] task-plan → 6 任务定义（backup/refine/selfevolve/registry-sync/heartbeat/watchdog） — tasks=6 [sa007-backup,sa007-refine,sa007-selfevolve,sa007-registry-sync,sa007-heartbeat,sa007-watchdog]
+[PASS] health-gate 不可达 → exit 3（回滚判定不健康） — exit=3
+[PASS] install-tasks.ps1 -DryRun (6 任务 + 外部调度开关)
+[PASS] upgrade-rollback.ps1 -DryRun (停服/备份/替换/健康门/回滚)
+[PASS] upgrade-rollback.ps1 -SelfTest（健康失败→rollback 决策） — … → rollback / → commit / → rolled-back / → rollback-failed … SELFTEST_PASS
+[PASS] go test L3 新单测 -count=1 (winservice/schedule/heartbeat/selfevolve/watchdog/cmd)
+```
+
+原第 1–4 节 16 项保持全 PASS（build windows/linux、vet、关键单测、install-007.ps1 -DryRun 39 项/131:131、隔离实例冒烟 GET //sessions/wake/删除会话/404/shadow 分支）。
+
+---
+
+## 6. 最终硬性验证（输出）
+
+```powershell
+$env:Path='C:\tools\go\bin;C:\tools\PortableGit\cmd;'+$env:Path
+Set-Location <repo>
+$env:GOFLAGS='-mod=readonly'
+$env:GOOS='windows'; $env:GOARCH='amd64'; go build ./... ; go build -o .\bin\super-agent.exe .\cmd\super-agent ; go vet ./...
+go test ./... -count=1
+$env:GOOS='linux'; $env:GOARCH='amd64'; go build ./...
+Remove-Item Env:GOOS,Env:GOARCH
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\verify-windows.ps1
+```
+
+| 命令 | 结果 |
+| --- | --- |
+| `go build ./...`（windows/amd64） | exit 0 |
+| `go build -o .\bin\super-agent.exe .\cmd\super-agent` | exit 0 |
+| `go vet ./...` | exit 0 |
+| `go test ./... -count=1` | **exit 0，23 个有测试包全部 ok，0 FAIL** |
+| `go build ./...`（linux/amd64） | exit 0 |
+| `verify-windows.ps1` | exit 0，**24 PASS / 0 FAIL** |
+
+`go test ./... -count=1` 包级输出（2026-12-16 16:22 实跑，节选 ok 行）：
+
+```
+ok  	007-super-agent/cmd/super-agent	0.918s
+ok  	007-super-agent/internal/account	0.179s
+ok  	007-super-agent/internal/agent	4.090s
+ok  	007-super-agent/internal/backup	25.112s
+ok  	007-super-agent/internal/config	0.179s
+ok  	007-super-agent/internal/executor	10.221s
+ok  	007-super-agent/internal/forge	0.424s
+ok  	007-super-agent/internal/gateway	22.592s
+ok  	007-super-agent/internal/heartbeat	0.667s
+ok  	007-super-agent/internal/ledger	0.669s
+ok  	007-super-agent/internal/llm	0.669s
+ok  	007-super-agent/internal/memory	0.676s
+ok  	007-super-agent/internal/nativetools	6.837s
+ok  	007-super-agent/internal/prompt	0.558s
+ok  	007-super-agent/internal/registry	2.158s
+ok  	007-super-agent/internal/retrieval	0.466s
+ok  	007-super-agent/internal/sanitize	0.455s
+ok  	007-super-agent/internal/schedule	0.455s
+ok  	007-super-agent/internal/selfevolve	1.119s
+ok  	007-super-agent/internal/triage	1.247s
+ok  	007-super-agent/internal/watchdog	1.024s
+ok  	007-super-agent/internal/winenv	0.171s
+ok  	007-super-agent/internal/winservice	0.330s
+```
+
+---
+
+## 7. 改动 / 新增文件清单
+
+### 提交 `dcc2f40`（Go：服务化 + 一次性子命令 + 心跳 + 健康门 + 单测）
+
+- 新增：`internal/winservice/lifecycle.go`、`lifecycle_test.go`、`upgrade.go`、`upgrade_test.go`、`svc_windows.go`、`svc_windows_test.go`、`svc_other.go`
+- 新增：`internal/schedule/schedule.go`、`schedule_test.go`
+- 新增：`internal/heartbeat/heartbeat.go`、`heartbeat_test.go`
+- 新增：`cmd/super-agent/service.go`、`oneshot.go`、`oneshot_test.go`、`taskplan.go`、`paths_windows_test.go`
+- 修改：`cmd/super-agent/main.go`（抽 `runDaemon(ctx,…)`、`svc`/oneshot 分发、SCM 兼容关停、`refineCtx` 派生自 ctx、`externalSched` 四个循环门控）、`cmd/super-agent/paths_windows.go`（`setupLogging` 返回 close + `fanoutWriter`）、`cmd/super-agent/paths_unix.go`（返回 no-op close）
+- 修改：`internal/watchdog/backup.go`（`BackupLedgerOnce`）、`internal/watchdog/refine.go`（`MarkRefineDone`）、`internal/watchdog/watchdog_test.go`（+2 测试）、`internal/selfevolve/selfevolve.go`（`Loop.RunOnce`）、`internal/selfevolve/selfevolve_test.go`（+1 测试）
+
+### 提交 `9e2b9f3`（PowerShell 脚本）
+
+- 新增：`install/install-service.ps1`、`install/uninstall-service.ps1`、`install/install-tasks.ps1`、`install/upgrade-rollback.ps1`（均 UTF-8 BOM，PS 5.1 解析通过）
+
+### 提交 `014c540`（CI + 验收脚本）
+
+- 新增：`.github/workflows/ci.yml`
+- 修改：`verify-windows.ps1`（标题/说明、关键包列表、第 5 节 L3 8 项）
+
+### 文档提交（HEAD）
+
+- 修改：`STATUS.md`、`README.md`（支持系统表 Windows 行改为原生可用、新增“Windows 原生部署（管理员 PowerShell）”一节、验证状态补 Windows 行）
+- 新增：`L3-REPORT.md`
+
+### 未改动（红线确认）
+
+- 未 push、未改 `main`；未读/未改真实 `.env`、`%ProgramData%\super-agent\data`、`credentials/`、`memories/`、`secrets/`；未重启/关机；未改 `registry.Load` 1:1 校验；`data/`、`step1/`、`install/seed-data/` 未改；三步既有功能与既有子命令未改语义；未改 `install/install-007.ps1` / `install/install-ollama.ps1` / `verify-windows.ps1` 原有 16 项断言。
+
+---
+
+## 8. 本机临时服务/任务实跑后的清理确认
+
+```
+uninstall-service（sa007-l3-test）: [service OK] 服务 sa007-l3-test 已删除 → sc query 返回 1060（服务不存在）
+leftover processes (C:\sa007-l3-test\*): 0
+listening on 51041: 0
+sa007-l3-test tasks remaining: 0（schtasks /Query 全量扫描）
+wrapper files left: 0
+C:\sa007-l3-test exists: False（隔离目录、回滚包、临时 .env、隔离 data 已整体删除）
+%TEMP%\sa007-l3-dry 已删除
+```
+
+---
+
+## 9. 遗留未验证项（需真机确认）
+
+1. **真机重启后的服务自启恢复**：本轮不重启机器。等效验证到：`sc qc` 显示 `START_TYPE : 2 AUTO_START (DELAYED)`、`Start-Service`/`Stop-Service`/`Restart` 全流程通过、服务进程由 SCM 以 LocalSystem 拉起并访问 WebUI 200。重启后是否按 `delayed-auto` 自动拉起需真机确认。
+2. **崩溃自动重启实际触发**：`sc qfailure` 已确认 `RESET_PERIOD 86400` + 4 条 RESTART（5000/5000/5000/60000 ms）动作写入；未真杀服务进程等待 SCM 拉起（`Execute` 异常退出返回 `(false, 1)`，配合 `sc failureflag 1` 触发恢复动作）。
+3. **`ubuntu-latest` CI 腿**：本地只有 Windows 运行环境，无法实际跑 Linux 测试运行器；已确认 `GOOS=linux GOARCH=amd64 go build ./...` exit 0，Linux 侧新代码均为平台无关包 + `svc_other.go`/`paths_unix.go` 桩；首次 CI 跑绿待确认。
+4. `refine-run` / `registry-sync` 计划任务的**真实模型调用**未在本机触发（隔离环境无真实 Key）；代码路径由既有 `RefineDaily`/`registrysync.Run` 单测与 `RunOnce` 单测覆盖。
+5. `-RestoreData` 的 data 还原分支未在实跑中触发（仅代码路径 + DryRun 提示；默认回滚边界为只回滚 exe，SQLite 迁移 `ALTER TABLE ADD COLUMN` 兼容旧 exe）。
+6. L2 遗留未变：Ollama 真机安装/拉模型（仅 DryRun + mock HTTP 单测）；22 个非 core 工具实装（仅清单 + DryRun）；`lightpanda` 无 Windows 官方二进制。
+7. 正式 `%ProgramData%\super-agent\` 的服务/任务注册未做（本轮全部隔离目录 + 临时名，真实 `.env`/`data` 未读未改）；正式部署时按 README“Windows 原生部署”四步执行，并先填好 `.env` 的 `PROMPT_KEY`（否则服务启动 fatal，SCM 会按恢复动作重启刷日志——与 Linux systemd `Restart=always` 行为一致）。

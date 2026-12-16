@@ -36,9 +36,9 @@
 | --- | --- |
 | Linux（Debian 12） | 一等支持：部署脚本、systemd 守护、39 个工具一键安装都按 Debian 12 做的，已在真实服务器上跑通 |
 | macOS | 核心可以交叉编译（darwin/arm64 已验证编得过），但没在真机上跑过；没有一键安装脚本，工具要自己装，守护进程用 launchd 或直接跑 |
-| Windows | 原生目前编不过：执行层用了 Unix 进程组调用（Setpgid），需要改代码才能支持；现阶段请用 WSL2 |
+| Windows（原生，Server/10/11 amd64） | 原生可用（L1–L3）：`install/install-007.ps1` 一键安装（39 工具清单）、`install/install-service.ps1` 注册 Windows 服务（开机自启 + 崩溃重启）、`install/install-tasks.ps1` 注册每日任务与心跳、`install/upgrade-rollback.ps1` 升级失败自动回滚；`verify-windows.ps1` 本地验收 24 项全绿。详见 `L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。未在真机重启后验证自启恢复、Ollama 实装，见报告“未验证项” |
 
-为什么是 Linux 优先：007 是按“常年在线的服务器”设计的——systemd 托管、每天凌晨定时精炼备份、工具链按 Debian 打包。Go 核心本身不依赖 Linux 特性，但部署和工具安装目前只做了 Linux。
+为什么是 Linux 优先：007 是按“常年在线的服务器”设计的——systemd 托管、每天凌晨定时精炼备份、工具链按 Debian 打包。Go 核心本身不依赖 Linux 特性；Windows 原生适配（L1–L3）已把执行层、安装、服务化、计划任务、升级回滚补齐，日常运维仍以 Linux 为主。
 
 ## 007 自带什么
 
@@ -185,9 +185,39 @@ advisor ready: model=deepseek-reasoner
 refine loop started: daily 04:00 Beijing
 ```
 
+## Windows 原生部署（管理员 PowerShell）
+
+不再需要 WSL2。Windows 原生适配按 L1（编译/执行层）→ L2（安装/工具）→ L3（服务化/计划任务/升级回滚）完成，分支 `feat/windows-native`，细节见 `L2-REPORT.md`、`L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。
+
+```powershell
+# 1. 安装（默认 C:\sa007，数据 %ProgramData%\super-agent\data，.env %ProgramData%\super-agent\.env）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -Tools core
+
+# 2. 注册 Windows 服务（LocalSystem、delayed-auto 开机自启、崩溃后 5s/60s 自动重启）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install\install-service.ps1
+
+# 3. 注册每日任务（backup 03:30 / refine 04:00 / selfevolve 04:30 / registry-sync 04:10 /
+#    heartbeat + watchdog 每 5 分钟）；默认写 SUPER_AGENT_EXTERNAL_SCHEDULER=1 关闭进程内循环，避免双跑
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install\install-tasks.ps1
+#    改完 .env 后重启服务使调度开关生效：Restart-Service super-agent
+
+# 4. 升级（健康门失败自动回滚旧 exe；exit 0 成功 / 2 已回滚 / 1 失败）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install\upgrade-rollback.ps1 -NewExe .\bin\super-agent.exe
+
+# 5. 本地验收（编译 + 单测 + 隔离冒烟 + L3 DryRun；约 24 项全 PASS）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\verify-windows.ps1
+```
+
+常用子命令（Windows 与 Linux 相同，由计划任务调用）：`super-agent svc --name <服务名>`（SCM 入口，普通 `super-agent.exe` 交互运行行为不变）、`ledger-backup`、`refine-run`、`selfevolve-run`、`watchdog-run`、`heartbeat-run`、`health-gate`、`task-plan`，以及原有的 `backup-run` / `forge-run` / `registry-sync` / `index-memory`。
+
+- 调度开关：默认（未设置 `SUPER_AGENT_EXTERNAL_SCHEDULER`）保持进程内每日循环（Linux systemd 行为不变）；`install-tasks.ps1` 默认在 `.env` 写入 `SUPER_AGENT_EXTERNAL_SCHEDULER=1`，服务重启后进程内循环全部关闭，计划任务是唯一执行者（二者共用日期 marker，传 `-KeepInProcess` 可保留进程内循环只让任务兜底，不推荐）。
+- 卸载：`install\install-tasks.ps1 -Uninstall`、`install\uninstall-service.ps1`（不动 exe、数据、`.env`）。
+
 ## 验证状态
 
 全部模块已在 Debian 12 服务器上验证通过：编译、单元测试、真实端到端、崩溃重放、快慢车道、记忆精炼与备份均已实测跑通。README 里的每一个数字都有实测来源，没有估算充数。
+
+Windows 原生：`go build`（windows/amd64 + linux/amd64）、`go vet`、`go test ./... -count=1`（23 个有测试包全绿）、`verify-windows.ps1`（24 项 PASS / 0 FAIL）；临时服务注册→启动→WebUI 200→优雅停止→删除、临时计划任务触发（heartbeat/ledger backup/watchdog/selfevolve）、坏 exe 升级自动回滚均在隔离目录实跑通过（未重启机器，真机重启后的自启恢复待确认，见 `L3-REPORT.md`）。
 
 ## 开源说明
 

@@ -1,10 +1,44 @@
-# Windows 原生适配 · 状态（L1 完成 · L2 完成）
+# Windows 原生适配 · 状态（L1 完成 · L2 完成 · L3 完成）
 
 - 分支：`feat/windows-native`（未 push）
 - 基线：`a51139f`（Windows 适配前源码）
 - L1 收尾代码提交：`d787e81`（文档随 L1 收口一并提交）
-- L2 提交：`9998336`（askpass）、`0bd4eeb`（入口分派/探针/registrysync/forge）、`d97b53f`（PowerShell 安装脚本 + 39 工具清单 + 131:131 种子）、`bfd5fa9`（Ollama 脚本 + verify-windows + 测试守卫）、`docs 提交（HEAD）`（STATUS.md / L2-REPORT.md）
+- L2 提交：`9998336`（askpass）、`0bd4eeb`（入口分派/探针/registrysync/forge）、`d97b53f`（PowerShell 安装脚本 + 39 工具清单 + 131:131 种子）、`bfd5fa9`（Ollama 脚本 + verify-windows + 测试守卫）、`138ae97`（L2 文档）
+- L3 提交（详见 `L3-REPORT.md`）：
+  - `dcc2f40` feat(windows): SCM service mode, one-shot scheduler commands, task plan, heartbeat and health gate（Go 代码 + 单测）
+  - `9e2b9f3` feat(windows): service, scheduled-task and upgrade-rollback PowerShell scripts
+  - `014c540` ci: windows+linux test matrix; extend verify-windows with L3 checks
+  - `docs 提交（HEAD）` docs: L3 status and report（STATUS.md / L3-REPORT.md / README.md）
 - 最终验证环境：Windows Server（amd64）、Go 1.26.12 在 `C:\tools\go\bin`、Git 2.56.1 在 `C:\tools\PortableGit\cmd`、`GOFLAGS=-mod=readonly`
+
+## L3 阶段状态（详见 `L3-REPORT.md`）
+
+### 已完成
+
+1. **Windows Service 化**：`internal/winservice`（平台无关生命周期 `Lifecycle.Execute`，stop 通道可注入 + `svc_windows.go` SCM handler，`golang.org/x/sys/windows/svc`）→ `super-agent.exe svc --name <服务名> [--data-dir ...] [--listen ...]`；`main.go` 的守护进程主体抽成 `runDaemon(ctx, ...)`，SCM Stop/Shutdown 取消 ctx 后走与 Ctrl+C 相同的收尾（`srv.Shutdown` + `srv.Close` + `gw.Stop()` + 取消后台循环 + 关闭账本/日志文件）。`install/install-service.ps1`：`sc create`（binPath 带 `svc --name`、`start= delayed-auto`、`LocalSystem` 或 `-ServiceAccount`）、`sc failure ... reset= 86400 actions= restart/5000×3/restart/60000`、`sc failureflag 1`、服务专属 Environment（`SUPER_AGENT_ENV`/`PATH`/`SUPER_AGENT_SHELL`/`SUPER_AGENT_BASH`/可选 `SUPER_AGENT_EXTERNAL_SCHEDULER=1`）；`install/uninstall-service.ps1`。顺带修掉服务模式下 `io.MultiWriter(os.Stderr, f)` 被无效 stderr 截断导致 `super-agent.log` 0 字节的问题（改 `fanoutWriter` + 单测）。
+2. **计划任务**：一次性子命令 `ledger-backup`（03:30 账本热备）、`refine-run`（04:00）、`selfevolve-run`（04:30，周日含重建；marker 当天已跑跳过）、`watchdog-run`（超时扫卡）、`heartbeat-run`（写 `<data>/heartbeat.json`，含网关探活）、`registry-sync`（04:10 用既有子命令）。任务定义由 `super-agent.exe task-plan`（`internal/schedule` 纯函数 + 单测）生成；`install/install-tasks.ps1` 落 cmd 包装脚本（`cd /d` 固定工作目录 + `SUPER_AGENT_ENV` + 日志重定向）并 `schtasks /Create` 注册 `sa007-backup/refine/selfevolve/registry-sync/heartbeat/watchdog`（`/RU SYSTEM /RL HIGHEST`；心跳与 watchdog `/SC MINUTE /MO 5`），支持 `-DryRun`、`-Uninstall`、`-KeepInProcess`、`-TaskPrefix`（临时任务名）。**防双跑**：默认往 `.env` 写 `SUPER_AGENT_EXTERNAL_SCHEDULER=1`，守护进程启动时读到后不再启动进程内 registry-sync/refine/selfevolve/backup 四个循环（默认未设置时行为不变，Linux 不变）。
+3. **升级回滚**：`install/upgrade-rollback.ps1`：停服务 → 备份当前 exe + data 关键文件（`ledger.db*`、`registry\`、`index\`、`memory\`、`session-state.json`）到 `<RollbackRoot>\<时间戳>\` → 替换 exe → 启动 → 健康门（GET `/sessions` 与 `/` 均 200；优先 `super-agent.exe health-gate`，回落 PowerShell HTTP）→ 失败自动停服/还原 exe（`-RestoreData` 时可还原 data）/重启/复检；退出码 0 成功 / 2 已回滚 / 1 失败；保留最近 `-Keep` 份（默认 5）；`-DryRun`、`-SelfTest`。
+4. **对照 Linux 的回归测试与 CI**：`.github/workflows/ci.yml`（`ubuntu-latest` + `windows-latest` 矩阵：`go build ./...`、`go vet ./...`、`go test ./... -count=1`）；新增单测 `internal/winservice`（生命周期 / SCM handler（Windows 假 ChangeRequest 通道）/ `DecideUpgrade`+`HTTPHealth`）、`internal/schedule`（6 任务参数/包装脚本/校验）、`internal/heartbeat`、`internal/watchdog`（`BackupLedgerOnce`/`MarkRefineDone`）、`internal/selfevolve`（`RunOnce` marker 去重）、`cmd/super-agent`（`externalSchedulerEnabled`/`probeGateway`/`fanoutWriter`）。`verify-windows.ps1` 新增 L3 第 5 节（服务/任务/回滚 DryRun、task-plan 6 任务、health-gate 死端口 exit 3、upgrade SelfTest、L3 新单测），原 16 项不变。
+5. **验收**：`verify-windows.ps1` 实跑 **24 PASS / 0 FAIL**；`go test ./... -count=1` 23 个有测试包全 ok、0 FAIL；windows/linux build 与 vet 全 exit 0。本机（不重启）隔离目录实跑通过：注册临时服务 `sa007-l3-test` → `sc qc/qfailure` 显示 `AUTO_START (DELAYED)` + 4 条 RESTART → 启动后 `GET /` 200 / `GET /sessions` 200 → 日志含 `scheduler: external Task Scheduler mode` 与四个循环 `disabled` → `Stop-Service` 后日志 `stop requested`/`shutting down...`/`stopped`、进程退出、端口释放 → 临时任务 6 个 `schtasks /Query` 触发器正确、`/Run` 触发 heartbeat/backup/watchdog/selfevolve 均 `Last Result: 0` 且产物正确 → 坏 exe 升级自动回滚（exit 2，旧 exe sha 还原、服务 200）→ 好 exe 升级成功（exit 0，`-Keep 1` 清理旧回滚包）→ 全部卸载删除，无残留服务/任务/进程/端口/目录。
+
+### 最终验证（L3）
+
+| 命令 | 结果 |
+| --- | --- |
+| `go build ./...`（windows/amd64） | exit 0 |
+| `go build -o .\bin\super-agent.exe .\cmd\super-agent` | exit 0 |
+| `go vet ./...` | exit 0 |
+| `go test ./... -count=1` | exit 0，23 个有测试包全 ok，**0 FAIL** |
+| `go build ./...`（linux/amd64） | exit 0 |
+| `verify-windows.ps1` | exit 0，**24 PASS / 0 FAIL**（原 16 + L3 8） |
+
+### L3 未验证项（需真机确认）
+
+- 真机**重启后**的服务自启恢复与 `delayed-auto` 生效（未重启机器；等效验证为 `sc qc` 显示 `AUTO_START (DELAYED)` + `Start-Service`/`Stop-Service` 全流程）。
+- 崩溃自动重启动作的实际触发（已用 `sc qfailure` 确认 4 条 RESTART 动作已写入；未真杀服务进程等 5s 重启）。
+- `ubuntu-latest` 矩阵腿只在本地配置（本机无法跑 Linux 测试运行器，需首次 CI 跑绿确认；`GOOS=linux go build ./...` 本地 exit 0）。
+- Ollama 真机安装/拉模型（同 L2，仅 DryRun + mock HTTP 单测）；22 个非 core 工具实装（同 L2 仅清单 + DryRun）；`lightpanda` 无 Windows 官方二进制。
+- 真实 `%ProgramData%\super-agent\` 的正式服务注册与任务注册（本轮全部在隔离目录 `C:\sa007-l3-test` 用临时服务名/任务前缀试验，真实 `.env`/`data` 未读未改）。
 
 ## L2 阶段状态（详见 `L2-REPORT.md`）
 
