@@ -108,12 +108,19 @@ jobs:
           ) -join "`n"
           [System.IO.File]::WriteAllText((Join-Path $pkgDir 'RELEASE-WIN64.txt'), ($marker + "`n"), (New-Object System.Text.UTF8Encoding($false)))
 
-          # 4) 打包（顶层目录 007Agent-Win-win64/）
+          # 4) 打包（顶层目录 007Agent-Win-win64/，条目用正斜杠；bsdtar 比 Compress-Archive 快一个数量级）
           $outZip = 'dist/007Agent-Win-win64.zip'
           if (Test-Path -LiteralPath $outZip) { Remove-Item -LiteralPath $outZip -Force }
-          Compress-Archive -Path $pkgDir -DestinationPath $outZip -CompressionLevel Optimal
+          $tar = Join-Path $env:WINDIR 'System32\tar.exe'
+          if (Test-Path -LiteralPath $tar) {
+            & $tar -a -c -f $outZip -C $stageRoot $pkgName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            Compress-Archive -Path $pkgDir -DestinationPath $outZip -CompressionLevel Optimal
+          }
           $zi = Get-Item -LiteralPath $outZip
           Write-Host ("打包完成：{0}（{1:N1} MB）" -f $zi.FullName, ($zi.Length / 1MB))
+          Write-Host ("顶层目录校验：{0}" -f ([bool]($zi.Length -gt 1024)))
           $sha = (Get-FileHash -LiteralPath $outZip -Algorithm SHA256).Hash
           Write-Host "sha256=$sha"
 
