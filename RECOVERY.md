@@ -139,9 +139,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps
 
 ## 5. 未解决项与风险
 
-1. **registry 14 个旧 Linux 路径/权限条目**（阶段 2 遗留，registry 探针 16 项失败 = 这 14 项 + lightpanda + tvly）：`htmldate`、`trafilatura`、`jsonschema`、`markdown-it`、`idna`、`xray`、`dotenv`、`uvicorn`、`lean-ctx`×2、`dispatch-guard`，以及 `claude-seo`/`impeccable` 的种子脚本、`tools/scripts/chrome-nosandbox` 脚本——需后续 registry 适配。
-2. **lightpanda**：Windows 无官方二进制（工具验证口径 SKIP，39 项中 38 PASS / 1 SKIP）。
-3. **tvly**：不在 39 项工具清单内（registry 探针失败项之一）。
+1. ~~registry 14 个旧 Linux 路径/权限条目~~ / ~~lightpanda~~ / ~~tvly~~ / 7 条 service 相对路径 —— **阶段 5 已解决**（提交 `e7a3b57`、`c460788`，2026-12-27）：探针 `watchdog check` 105 checked / 82 ok / 23 broken → **105 ok / 0 broken**，`registry probe` 71/48/23 → **71/71/0**。细节与 23 条逐条表见 `install/TOOLS-WINDOWS.md` §4。`lightpanda` 为兼容替代（headless Chromium 经 `chrome-nosandbox.cmd --dump-dom`，`--dump markdown/semantic_tree` 降级为 HTML，`serve`/`mcp` 不支持）；`tvly` = npm `@tavily/cli` 1.0.2；`impeccable` 引擎 `tools\bin\impeccable.exe`（engine-v0.1.16）；`xray` = Xray-core v26.12.22 windows-64。
+   阶段 5 新增的 Machine 变量（已进 `env-snapshot.json`）：`SUPER_AGENT_REPO_ROOT=X:\000777\win-007`（`winenv.RepoRoot()` 显式根，未设时自动从 exe 目录/cwd 推导）、`IMPECCABLE_SKILL_DIR=X:\000777\win-007\tools\skills\impeccable`。
+   阶段 5 新增工具（不在 39 项清单，重装/新机需重跑；命令示例，代理 10808）：
+   `uv tool install --python X:\000777\tools\python311\python.exe python-dotenv[cli] htmldate idna jsonschema trafilatura uvicorn`（`UV_TOOL_DIR=X:\000777\tools\uv-tools`、`UV_TOOL_BIN_DIR=X:\000777\tools\bin`）；
+   `npm install -g markdown-it@latest @tavily/cli@latest`；
+   Xray-core `Xray-windows-64.zip` → `tools\bin\xray.exe` + `geoip.dat`/`geosite.dat`；
+   impeccable `engine-v0.1.16/impeccable-windows-x64.exe`（sha256 校验）→ `tools\bin\impeccable.exe`。
+2. **`lightpanda` 降级面**：`--dump markdown` / `semantic_tree` 输出为 HTML DOM，`serve` / `mcp` 不支持（`install\shims\lightpanda.cmd` 帮助里写明）；`chrome-nosandbox.cmd` 已修 `CHROME_PATH` 指向自身时的递归（`CHROME_PATH` 在 Machine 环境里就是该 shim）。
+3. **脚本次要降级**：`claude-seo doctor` 仍 `Runtime: setup required`（托管 venv 未 setup）；`tools/scripts/inventory.sh` / `inventory2.sh` 内部仍有 Linux 专属小节与 `/root/...` 路径（可运行，Windows 输出部分为空）；`tools/dispatch-guard` 的账本目录常量仍为 Linux 路径 `/root/super-agent-007/data/dispatch-guard`（Windows 上 `record` 会写到当前盘 `\root\...`，未改业务脚本）。
 4. **重启自启实测 SKIP**：本轮按约束不重启机器；用 `sc qc`（AUTO_START DELAYED）+ `sc qfailure` + 杀进程后 +5.12s 被 SCM 拉起验证服务自恢复；无盘还原后「开机跑 restore → 服务/任务/Ollama 自起」的端到端重启验收留待真实重启窗口。
 5. **Ollama 开机时序**：`ollama-serve.cmd` 里 `HTTPS_PROXY=http://127.0.0.1:10808` 依赖 v2rayN；ONSTART 早于 V2Ray 时本地 `/api/embed` 不受影响，只有此时 `pull` 新模型会失败。本次恢复时 Ollama 已在运行，未走冷启动分支。
 6. **语义向量索引为空**：线上 `sa007-data` 的 `semantic ready ... docs=0`（模型可用、向量库空）；需要时用 `super-agent.exe --data-dir X:\000777\sa007-data index-memory` 建立。
@@ -150,9 +156,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps
 9. **verify-windows.ps1 DryRun 显示旧默认路径 `C:\sa007`**：仅参数文本，未读写 C: 数据；如需完全去掉旧路径可在后续清理。
 10. **未 push、main 未动**；`X:\000777\dl\*.ps1`、日志、隔离目录均未进仓库；`X:\000777\dl\OllamaSetup.exe`（2GB）等可择机清理。
 
-## 6. 当前运行状态（本轮结束时，保持运行）
+## 6. 当前运行状态（阶段 5 收尾，2026-12-27 00:23 起，保持运行）
 
-- 服务 `super-agent`：RUNNING（PID 8440，`X:\000777\sa007\bin\super-agent.exe svc --name super-agent --data-dir X:\000777\sa007-data`），`127.0.0.1:6262` 监听，`GET /` 200、`GET /sessions` 200。
+- 服务 `super-agent`：RUNNING（PID 14072，`X:\000777\sa007\bin\super-agent.exe svc --name super-agent --data-dir X:\000777\sa007-data`；exe sha256 `57798E4D830C4BA5DBDF022299DB6FB15FADFE5E4B7B69FD40772C8CBD1E37F5`），`127.0.0.1:6262` 监听，`GET /` 200、`GET /sessions` 200；启动日志 `registry ready: 131 entries`、`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`、`registry probe: 71 checked, 71 ok, 0 failed`。
 - Ollama：SYSTEM 任务 `sa007-ollama` Running，`127.0.0.1:11434`，`qwen3-embedding:0.6b`。
 - 计划任务：`sa007-backup/refine/selfevolve/registry-sync/heartbeat/watchdog/ollama` 全部存在。
-- 工作区：`git status` 干净（docs 提交后）；分支 `feat/windows-native`，未 push。
+- 工作区：`git status` 干净（docs 提交后）；分支 `feat/windows-native`，未 push；运行数据 `X:\000777\sa007-data` registry/index 131:131 与 `install/seed-data` 同步。
