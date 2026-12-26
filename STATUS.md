@@ -368,7 +368,19 @@ Remove-Item Env:GOOS,Env:GOARCH
 
 - 工作区围栏是**应用层 best-effort**，不是 OS 级沙箱：bash 的变量展开（`$env:TEMP`/`%TEMP%`/`$HOME`）、脚本内部自算路径、子进程自行 `chdir`、二进制程序自身文件访问检查不到；写/改围栏对原生 `write`/`edit` 可靠，bash 写操作只靠词法检查兜底。文档已写明，`WORKSPACE_STRICT=0` 可关。
 - 非 Windows 默认工作区为空（不改变 Linux 旧行为）；Linux 上设 `WORKSPACE_DIR` 才会启用围栏，本轮未在 Linux 实机跑 e2e（交叉编译通过 + 单测 Windows/Linux 通用写法）。
-- Release 一行式冒烟使用本机与 release 同构 zip（免 Go、内置 PROMPT_KEY），未走 GitHub 下载的线上 zip；v1.0.1 发布后另用 GitHub 上真实 `install.ps1` + Release zip 做线上隔离冒烟。
+- Release 一行式冒烟 8.3 使用本机与 release 同构 zip（免 Go、内置 PROMPT_KEY）；v1.0.1 发布后已用 GitHub 上真实 `install.ps1` + Release zip 复验（见 8.7）。
 - 隔离环境 `-Tools core` 中 python3 工具安装项报 `failed`（安装器返回 0 但目录无 python.exe），与本轮改动无关，保留给工具安装器后续排查。
 - X: 生产 `sa007\bin\super-agent.exe` 已替换为新构建（备份 `super-agent.exe.bak-stage10`）；服务已重启生效。`X:\000777\super-agent.env` 已加工作区两键。机器未重启。
 - GitHub PAT 仅在本会话各 pwsh 进程内使用（`$env:GH_TOKEN`），未打印/未落盘/未写入 git config；发版完成后需轮换。
+
+### 8.7 发版与线上 Release 冒烟（v1.0.1）
+
+- **推送**：`feat/windows-native` 3 个提交 → `git checkout main` → `git merge --ff-only feat/windows-native`（`a5aa4c3..0d44b5c`）→ push main（`0d44b5c`）→ annotated tag `v1.0.1`（指向 `0d44b5c`）→ push tag。remote 使用 `git -c credential.helper="!gh auth git-credential"`，`GH_TOKEN` 只在每个 pwsh 进程内设置，未打印/未落盘/未写入 git config。
+- **Actions**（全部 `completed success`）：
+  - release / push v1.0.1：run `51999925716`（2m1s）
+  - ci / push v1.0.1（ubuntu-latest + windows-latest）：run `51999925746`（2m34s）
+  - ci / push main（ubuntu-latest + windows-latest）：run `51999917990`（2m47s）
+- **Release**：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.1 ，资产 `007Agent-Win-win64.zip`，61,032,927 bytes，sha256 `2669381a2a9ccc61d8ae1ea23a75387973ff2160ee19f33c593dd032a9b3e480`（与下载文件一致）；zip 4691 entries，顶层 `007Agent-Win-win64/`，`RELEASE-WIN64.txt`：`version=v1.0.1`、`commit=0d44b5c...`、`builtin_prompt_key=yes`；zip 内含新代码（`internal/nativetools/workspace.go`、`internal/config/config.go` 的 `WORKSPACE_ALLOW`、`install/install-007.ps1` 的 `-WorkspaceDir` / `WORKSPACE_DIR`、`install.ps1` 的 `<InstallDir>\repo` 持久目录与 `-WorkDir $repoDir`）。
+- **线上脚本隔离冒烟（`C:\_e2e10b`）**：从 `raw.githubusercontent.com/ip9988001/007Agent-Win/v1.0.1/install.ps1` 下载真实 bootstrap（与本地 `install.ps1` sha256 一致），用 Release zip 执行同 8.3 的隔离安装参数（`-InstallDir C:\_e2e10b\sa007`、`-WorkspaceDir C:\_e2e10b\workspace`、`-SkipOllama -SkipService -SkipKeys -NoElevate -Tools core -NonInteractive -TaskPrefix t10b`）→ 完成；`C:\_e2e10b\sa007\repo` 持久存在（含 `install\install-007.ps1`、`tools\scripts` 19 项），`wrappers\t10b-heartbeat.cmd` 的 `cd /d "C:\_e2e10b\sa007\repo"`，`.env` 有 `WORKSPACE_DIR=C:\_e2e10b\workspace` / `WORKSPACE_STRICT=1`，`%TEMP%` 无残留；`schtasks /Run /TN t10b-heartbeat` 写 `heartbeat-run: wrote C:\_e2e10b\data\heartbeat.json gateway_ok=true`；随后同前缀 `-Uninstall` 删 6 个任务、清 TEMP 标志。
+- **Release exe 隔离实例**（`C:\_e2e10b\sa007\bin\super-agent.exe --data-dir C:\_e2e10b\data --listen 127.0.0.1:6296`）：`GET /` **200**（75,589 bytes）；日志 `workspace ready: dir=C:\_e2e10b\workspace strict=true ...`、`registry ready: 131 entries`、`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`、`registry probe: 71 checked, 71 ok, 0 failed`、`gateway ready: listening 127.0.0.1:6296`；repo 副本内临时 `TestE2EWorkspace` PASS（相对写落工作区、绝对路径与 `..` 越界被拒）。
+- **清理与生产复核**：实例已停（6295/6296 无监听）、`C:\_e2e10b` 删除、TEMP 无 `007Agent-Win-*`；Machine/User 环境变量与 PATH 按安装前快照恢复；生产 `super-agent` 服务 **Running**、`GET http://127.0.0.1:6262/` **200**、7 个 `sa007` 任务仍在。
