@@ -60,9 +60,14 @@ $Repo = $PSScriptRoot
 Set-Location $Repo
 
 # 工具链 PATH：本机 Go / PortableGit 不在默认 PATH 时补上（不改系统设置）。
-foreach ($d in @('C:\tools\go\bin', 'C:\tools\PortableGit\cmd')) {
+# 兼容旧机 C:\tools 布局与新机 X:\000777\tools 持久化布局。
+foreach ($d in @('C:\tools\go\bin', 'C:\tools\PortableGit\cmd', 'X:\000777\tools\go\bin', 'X:\000777\tools\PortableGit\cmd')) {
   if ((Test-Path $d) -and ($env:Path -notlike "*$d*")) { $env:Path = $d + ';' + $env:Path }
 }
+# 新机（网吧无盘 X: 持久层）：未显式设置 Go 缓存变量时回落到 X: 目录。
+if (-not $env:GOPATH -and (Test-Path 'X:\000777\tools\gopath')) { $env:GOPATH = 'X:\000777\tools\gopath' }
+if (-not $env:GOMODCACHE -and (Test-Path 'X:\000777\tools\gopath\pkg\mod')) { $env:GOMODCACHE = 'X:\000777\tools\gopath\pkg\mod' }
+if (-not $env:GOCACHE -and (Test-Path 'X:\000777\tools\gocache')) { $env:GOCACHE = 'X:\000777\tools\gocache' }
 if (-not $env:GOFLAGS) { $env:GOFLAGS = '-mod=readonly' }
 
 $script:Results = New-Object System.Collections.ArrayList
