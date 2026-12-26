@@ -82,8 +82,8 @@
       "name": "chrome-nosandbox", "title": "chrome-nosandbox", "category": "fetch",
       "linux_version": "playwright chromium 封装", "windows_version": "playwright chromium 封装",
       "core": false, "method": "shim", "bin": ["chrome-nosandbox.cmd"],
-      "verify": "chrome-nosandbox --version", "adapt": "shim",
-      "adapt_note": "安装脚本在 InstallDir\\bin 生成 chrome-nosandbox.cmd：自动定位 %LOCALAPPDATA%\\ms-playwright\\chromium-*\\chrome-win*\\chrome.exe（或 CHROME_PATH），加 --headless=new --no-sandbox --disable-dev-shm-usage --disable-gpu。"
+      "verify": "chrome-nosandbox --dump-dom about:blank", "adapt": "shim",
+      "adapt_note": "安装脚本在 InstallDir\\bin 生成 chrome-nosandbox.cmd：按 CHROME_EXE → CHROME_PATH → PLAYWRIGHT_BROWSERS_PATH（缺省<ToolsDir 上级>\\ms-playwright）→ %LOCALAPPDATA%\\ms-playwright 定位 chromium-*\\chrome-win*\\chrome.exe，加 --headless=new --no-sandbox --disable-dev-shm-usage --disable-gpu。注意 --version 会被 headless Chrome 挂住，验证用 --dump-dom about:blank（exit 0，输出 html）。"
     },
     {
       "name": "rea", "title": "rea (rea-agents)", "category": "code",
@@ -267,9 +267,9 @@
       "name": "ffmpeg", "title": "FFmpeg", "category": "runtime",
       "linux_version": "5.1.9", "windows_version": "winget Gyan.FFmpeg / gyan release（版本随源）",
       "core": false, "method": "winget", "winget": "Gyan.FFmpeg",
-      "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip", "archive": "zip",
+      "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip", "archive": "zip",
       "dest": "ffmpeg", "bin": ["ffmpeg.exe", "ffprobe.exe"], "verify": "ffmpeg -version", "adapt": "native",
-      "adapt_note": "winget 优先；无 winget 时回退 gyan.dev 滚动 release（版本与 Linux 钉死的 5.1.9 不同，报告记录实际版本）。"
+      "adapt_note": "winget 优先；无 winget 时回退 BtbN/FFmpeg-Builds master-latest win64-gpl（gyan.dev 实测仅 ~50KB/s；版本随源，与 Linux 钉死的 5.1.9 不同，报告记录实际版本）。"
     },
     {
       "name": "edge-tts", "title": "edge-tts", "category": "runtime",
@@ -288,24 +288,28 @@
     },
     {
       "name": "tesseract", "title": "Tesseract OCR", "category": "runtime",
-      "linux_version": "5.3.0", "windows_version": "UB-Mannheim 5.x (winget)",
-      "core": false, "method": "winget", "winget": "UB-Mannheim.TesseractOCR",
-      "url": "", "bin": ["tesseract.exe"], "verify": "tesseract --version", "adapt": "native",
-      "adapt_note": "Windows 由 UB-Mannheim 提供安装器（无稳定直链）；有 winget 时自动安装，否则需手工安装后重跑自检。"
+      "linux_version": "5.3.0", "windows_version": "UB-Mannheim 5.4.0.20240606（GitHub 安装器）",
+      "core": false, "method": "exe",
+      "url": "https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe",
+      "dest": "Tesseract-OCR", "exe_args": ["/S"], "nsis_dest": true,
+      "bin": ["tesseract.exe"], "verify": "tesseract --version", "adapt": "native",
+      "adapt_note": "有 winget 时可 winget 装；无 winget 走 GitHub UB-Mannheim v5.4.0.20240606 NSIS 安装器：/S 静默，/D=<ToolsDir>\\Tesseract-OCR 作为最后一个参数且不加引号，装进 X: 持久目录（默认 C:\\Program Files 会随盘还原丢失）。"
     },
     {
       "name": "magick", "title": "ImageMagick", "category": "runtime",
-      "linux_version": "6.9.11-60", "windows_version": "ImageMagick 7.x (winget)",
-      "core": false, "method": "winget", "winget": "ImageMagick.ImageMagick",
-      "url": "", "bin": ["magick.exe"], "verify": "magick --version", "adapt": "native",
-      "adapt_note": "winget 安装的是 ImageMagick 7.x（主版本与 Linux 6.9.11-60 不同），magick.exe 命令名一致。"
+      "linux_version": "6.9.11-60", "windows_version": "ImageMagick 7.1.2-39 Q16 x64 (portable)",
+      "core": false, "method": "zip", "archive": "7z",
+      "url": "https://download.imagemagick.org/archive/binaries/ImageMagick-7.1.2-39-portable-Q16-x64.7z",
+      "dest": "magick", "bin": ["magick.exe"], "verify": "magick --version", "adapt": "native",
+      "adapt_note": "官方 portable 7z（约 12MB），用 7zr.exe 解压到 ToolsDir\\magick；主版本 7.x 与 Linux 6.9.11-60 不同，magick.exe 命令名一致。"
     },
     {
       "name": "mpv", "title": "mpv", "category": "runtime",
-      "linux_version": "0.35.1", "windows_version": "winget 可用版本",
-      "core": false, "method": "winget", "winget": "mpv", "url": "",
-      "bin": ["mpv.exe"], "verify": "mpv --version", "adapt": "native",
-      "adapt_note": "winget id 以 `winget search mpv` 为准；无 winget 时需手工装 shinchiro 构建后重跑自检。"
+      "linux_version": "0.35.1", "windows_version": "shinchiro 构建 20261210-git-afd386480c",
+      "core": false, "method": "zip", "archive": "7z",
+      "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z",
+      "dest": "mpv", "bin": ["mpv.exe"], "verify": "mpv --version", "adapt": "native",
+      "adapt_note": "无 winget 时用 shinchiro/mpv-winbuild-cmake 的 20261210 7z 构建（约 34MB），7zr.exe 解压到 ToolsDir\\mpv；版本随源。"
     }
   ]
 }

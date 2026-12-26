@@ -65,6 +65,7 @@ param(
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 if (-not $env:GOFLAGS) { $env:GOFLAGS = '-mod=readonly' }
 # Python CLI（uv tool 装的 httpx 等）在中文 Windows 的 GBK 管道/控制台里打印 emoji
 # 会 UnicodeEncodeError 退出 1（实测 `httpx --help`）。统一开启 UTF-8 模式，下面落盘到机器级环境变量。
@@ -225,26 +226,121 @@ function Invoke-Proc {
   return [pscustomobject]@{ ExitCode = $code; Out = $out; Err = $err; TimedOut = $timedOut }
 }
 
+# 下载统一走 .NET HttpWebRequest 流式（1MB buffer，写 .part 后原子改名，最多 4 次重试）。
+# 不用 curl -o：部分 Windows 机器上 curl 写盘报 exit 23；IWR 在 PS 5.1 下整包进内存且慢。
 function Download-File {
   param([string]$Url, [string]$OutFile, [string]$Name)
   $dir = Split-Path -Parent $OutFile
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-  if (Test-Path $OutFile) { Remove-Item -Force $OutFile -ErrorAction SilentlyContinue }
-  Write-Info "下载 $Name : $Url"
-  $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
-  if ($curl) {
-    $r = Invoke-Proc -FilePath $curl.Source -Arguments @('-fL', '--retry', '4', '--retry-all-errors', '--retry-delay', '3', '--connect-timeout', '20', '--speed-limit', '1024', '--speed-time', '30', '--max-time', '1700', '-sS', '-o', $OutFile, $Url) -TimeoutSec 1800
-    if ($r.ExitCode -eq 0 -and (Test-Path $OutFile)) { return $true }
-    Write-Warn2 "curl 下载失败（exit=$($r.ExitCode)）：$($r.Err.Trim())"
-  }
-  try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing -TimeoutSec 1500
-    if (Test-Path $OutFile) { return $true }
-  } catch {
-    Write-Warn2 "Invoke-WebRequest 下载失败：$($_.Exception.Message)"
+  if ((Test-Path $OutFile) -and ((Get-Item $OutFile).Length -gt 0)) { return $true }
+  $part = $OutFile + '.part'
+  try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+  $maxAttempts = 4
+  for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $resp = $null; $in = $null; $fs = $null
+    try {
+      Write-Info "下载 $Name : $Url（第 $attempt 次）"
+      $req = [System.Net.HttpWebRequest]::Create($Url)
+      $req.Method = 'GET'
+      $req.Timeout = 60000
+      $req.ReadWriteTimeout = 60000
+      $req.AllowAutoRedirect = $true
+      $req.UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) sa007-installer'
+      $req.Proxy = [System.Net.WebRequest]::DefaultWebProxy
+      $resp = $req.GetResponse()
+      $total = $resp.ContentLength
+      $in = $resp.GetResponseStream()
+      $fs = [System.IO.File]::Open($part, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+      $buf = New-Object byte[] (1024 * 1024)
+      $done = [long]0
+      $last = [System.Diagnostics.Stopwatch]::StartNew()
+      while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+        $fs.Write($buf, 0, $n)
+        $done += $n
+        if ($last.ElapsedMilliseconds -ge 15000) {
+          $sp = $done / [Math]::Max(0.1, $sw.Elapsed.TotalSeconds) / 1MB
+          if ($total -gt 0) {
+            Write-Info ("  {0}: {1:N1}/{2:N1} MB ({3}%) {4:N2} MB/s" -f $Name, ($done / 1MB), ($total / 1MB), [int](100 * $done / $total), $sp)
+          } else {
+            Write-Info ("  {0}: {1:N1} MB {2:N2} MB/s" -f $Name, ($done / 1MB), $sp)
+          }
+          $last.Restart()
+        }
+      }
+      $fs.Close(); $fs = $null
+      $in.Close(); $in = $null
+      $resp.Close(); $resp = $null
+      if ($done -le 0) { throw '空响应' }
+      if ($total -gt 0 -and $done -ne $total) { throw "短读：$done / $total" }
+      if (Test-Path $OutFile) { Remove-Item -Force $OutFile -ErrorAction SilentlyContinue }
+      Move-Item -Path $part -Destination $OutFile -Force
+      $sp = $done / [Math]::Max(0.1, $sw.Elapsed.TotalSeconds) / 1MB
+      Write-Ok ("下载完成 {0}: {1:N1} MB，耗时 {2:N1}s，平均 {3:N2} MB/s" -f $Name, ($done / 1MB), $sw.Elapsed.TotalSeconds, $sp)
+      return $true
+    } catch {
+      Write-Warn2 "下载 $Name 失败（第 $attempt/$maxAttempts 次）：$($_.Exception.Message)"
+      try { if ($fs) { $fs.Close() } } catch { }
+      try { if ($in) { $in.Close() } } catch { }
+      try { if ($resp) { $resp.Close() } } catch { }
+      Remove-Item -Force $part -ErrorAction SilentlyContinue
+      if ($attempt -lt $maxAttempts) { Start-Sleep -Seconds (2 * $attempt) }
+    }
   }
   return $false
+}
+
+# 快速解压 zip（覆盖已存在文件），比 PS 5.1 的 Expand-Archive 快一个数量级。
+function Expand-ZipFast {
+  param([string]$ZipPath, [string]$Dest)
+  if (-not (Test-Path $Dest)) { New-Item -ItemType Directory -Path $Dest -Force | Out-Null }
+  $ok = $false
+  try {
+    try { Add-Type -AssemblyName System.IO.Compression.FileSystem } catch { }
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+      foreach ($e in $zip.Entries) {
+        $full = $e.FullName
+        if (-not $full) { continue }
+        $target = Join-Path $Dest ($full -replace '/', '\')
+        if ($full.EndsWith('/') -or $full.EndsWith('\')) {
+          if (-not (Test-Path $target)) { New-Item -ItemType Directory -Path $target -Force | Out-Null }
+        } else {
+          $tdir = Split-Path -Parent $target
+          if (-not (Test-Path $tdir)) { New-Item -ItemType Directory -Path $tdir -Force | Out-Null }
+          [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $target, $true)
+        }
+      }
+    } finally { $zip.Dispose() }
+    $ok = $true
+  } catch {
+    # 部分机器上 .NET ZipFile 对特大 zip 报 "Insufficient system resources"（实测 JDK zip）→ 回退系统 tar.exe(bsdtar)
+    Write-Warn2 "ZipFile 解压失败（$($_.Exception.Message)），回退系统 tar.exe"
+  }
+  if (-not $ok) {
+    $tar = Join-Path $env:WINDIR 'System32\tar.exe'
+    if (-not (Test-Path $tar)) { throw 'ZipFile 解压失败，且系统无 tar.exe 可回退' }
+    $r = Invoke-Proc -FilePath $tar -Arguments @('-xf', $ZipPath, '-C', $Dest) -TimeoutSec 1800
+    if ($r.ExitCode -ne 0) { throw "tar.exe 解压失败 exit=$($r.ExitCode): $(Get-FirstLine ($r.Err + ' ' + $r.Out))" }
+  }
+}
+
+# 7z 解压用独立的 7zr.exe（放 ToolsDir\bin，随 PATH）；系统 tar.exe 的 libarchive 不支持 7z LZMA。
+function Get-SevenZipr {
+  $z = Join-Path $toolsBin '7zr.exe'
+  if ((Test-Path $z) -and ((Get-Item $z).Length -gt 100000)) { return $z }
+  Add-PathDir $toolsBin
+  if (Download-File -Url 'https://www.7-zip.org/a/7zr.exe' -OutFile $z -Name '7zr') { return $z }
+  return $null
+}
+
+function Expand-7zFile {
+  param([string]$Archive, [string]$Dest)
+  $z = Get-SevenZipr
+  if (-not $z) { throw '7zr.exe 获取失败（无法解压 7z）' }
+  if (-not (Test-Path $Dest)) { New-Item -ItemType Directory -Path $Dest -Force | Out-Null }
+  $r = Invoke-Proc -FilePath $z -Arguments @('x', ("-o" + $Dest), '-y', $Archive) -TimeoutSec 1800
+  if ($r.ExitCode -ne 0) { throw "7zr 解压失败 exit=$($r.ExitCode): $(Get-FirstLine ($r.Err + ' ' + $r.Out))" }
 }
 
 function Find-FirstFile {
@@ -634,6 +730,7 @@ function Install-OneTool {
       'zip' {
         $dest = Join-Path $ToolsDir ([string]$t.dest)
         $is7z = ($t.PSObject.Properties['archive'] -and [string]$t.archive -eq '7zexe')
+        $is7zPlain = ($t.PSObject.Properties['archive'] -and [string]$t.archive -eq '7z')
         # uv 优先走 PyPI（pip install uv==0.13.5，快）；PyPI 失败再回退 GitHub 直链。
         if ($name -eq 'uv') {
           $pyExe = Resolve-CommandPath 'python'
@@ -664,7 +761,7 @@ function Install-OneTool {
         if ($preOk) {
           Write-Info "$name 已解压在 $dest，跳过下载"
         } else {
-          $ext = if ($is7z) { '.7z.exe' } else { '.zip' }
+          $ext = if ($is7z) { '.7z.exe' } elseif ($is7zPlain) { '.7z' } else { '.zip' }
           $dl = Join-Path $env:TEMP ("sa007-dl\" + $name + $ext)
           $dlOk = $false
           if (Download-File -Url ([string]$t.url) -OutFile $dl -Name $name) { $dlOk = $true }
@@ -690,9 +787,12 @@ function Install-OneTool {
             foreach ($a in @($t.exe_args)) { $exeArgs += ([string]$a).Replace('{DEST}', $dest) }
             $r = Invoke-Proc -FilePath $dl -Arguments $exeArgs -TimeoutSec 900
             if ($r.ExitCode -ne 0) { $detail = "7z 自解压失败 exit=$($r.ExitCode): $($r.Err.Trim())"; break }
+          } elseif ($is7zPlain) {
+            Write-Info "解压(7z) $name → $dest"
+            Expand-7zFile -Archive $dl -Dest $dest
           } else {
             Write-Info "解压 $name → $dest"
-            Expand-Archive -Path $dl -DestinationPath $dest -Force
+            Expand-ZipFast -ZipPath $dl -Dest $dest
           }
           Remove-Item -Force $dl -ErrorAction SilentlyContinue
         }
@@ -753,39 +853,92 @@ exit /b 0
       'exe' {
         $dest = Join-Path $ToolsDir ([string]$t.dest)
         $isPyPost = ($t.PSObject.Properties['post'] -and [string]$t.post -eq 'python')
+        $isNsisDest = ($t.PSObject.Properties['nsis_dest'] -and [bool]$t.nsis_dest)
         $py = $null
         if ($isPyPost -and (Test-Path $dest)) { $py = Find-FirstFile -Root $dest -Name 'python.exe' }
-        if (-not $py) {
-          $dl = Join-Path $env:TEMP ("sa007-dl\" + $name + ".exe")
-          if (-not (Download-File -Url ([string]$t.url) -OutFile $dl -Name $name)) { $ok = $false; $detail = '下载失败'; break }
-          $exeArgs = @()
-          foreach ($a in @($t.exe_args)) { $exeArgs += ([string]$a).Replace('{DEST}', $dest) }
-          Write-Info "静默安装 $name ..."
-          $r = Invoke-Proc -FilePath $dl -Arguments $exeArgs -TimeoutSec 1200
-          Remove-Item -Force $dl -ErrorAction SilentlyContinue
-          if ($r.ExitCode -ne 0) { $detail = "安装器 exit=$($r.ExitCode): $(Get-FirstLine ($r.Err + ' ' + $r.Out))"; break }
-          $py = Find-FirstFile -Root $dest -Name 'python.exe'
-        } else {
-          Write-Info "$name 已存在于 $dest，跳过安装器，重做 shim"
-        }
-        if ($isPyPost) {
-          if (-not $py) { $detail = "安装器返回 0，但 $dest 下没找到 python.exe"; break }
-          $pyDir = Split-Path -Parent $py
-          $py3 = Join-Path $pyDir 'python3.exe'
-          if (-not (Test-Path $py3)) {
-            try { New-Item -ItemType HardLink -Path $py3 -Target $py -Force | Out-Null }
-            catch { try { Copy-Item -Path $py -Destination $py3 -Force } catch { } }
+        $preBin = $null
+        if (-not $isPyPost -and -not $py) {
+          foreach ($b in @($t.bin)) {
+            $preBin = Find-FirstFile -Root $dest -Name ([string]$b)
+            if ($preBin) { break }
           }
-          New-Item -ItemType Directory -Path $bindir -Force | Out-Null
-          $cmdShim = Join-Path $bindir 'python3.cmd'
-          [System.IO.File]::WriteAllText($cmdShim, "@echo off`r`n`"$py`" %*`r`n")
-          Add-PathDir $pyDir
-          Add-PathDir (Join-Path $pyDir 'Scripts')
-          Add-PathDir $bindir
-          if (Test-Path $py3) { $ok = $true; $detail = "python=$py；python3.exe=$py3；shim=$cmdShim" }
-          else { $detail = "python.exe 在 $py，但 python3.exe 创建失败"; $ok = $false }
+        }
+        if (-not $py -and $preBin) {
+          Write-Info "$name 已存在于 $dest，跳过安装器"
+          Add-PathDir (Split-Path -Parent $preBin)
+          Add-PathDir $dest
+          $ok = $true; $detail = "已存在 $preBin"
         } else {
-          $ok = $true; $detail = "安装器完成"
+          if (-not $py) {
+            $dl = Join-Path $env:TEMP ("sa007-dl\" + $name + ".exe")
+            if (-not (Download-File -Url ([string]$t.url) -OutFile $dl -Name $name)) { $ok = $false; $detail = '下载失败'; break }
+            $exeArgs = @()
+            foreach ($a in @($t.exe_args)) { $exeArgs += ([string]$a).Replace('{DEST}', $dest) }
+            if ($isNsisDest) { $exeArgs += ('/D=' + $dest) }   # NSIS：/D= 必须最后且不加引号
+            Write-Info "静默安装 $name ..."
+            $r = Invoke-Proc -FilePath $dl -Arguments $exeArgs -TimeoutSec 1200
+            Remove-Item -Force $dl -ErrorAction SilentlyContinue
+            if ($r.ExitCode -ne 0) { $detail = "安装器 exit=$($r.ExitCode): $(Get-FirstLine ($r.Err + ' ' + $r.Out))"; break }
+            $py = Find-FirstFile -Root $dest -Name 'python.exe'
+          } else {
+            Write-Info "$name 已存在于 $dest，跳过安装器，重做 shim"
+          }
+          if ($isPyPost) {
+            if (-not $py) { $detail = "安装器返回 0，但 $dest 下没找到 python.exe"; break }
+            $pyDir = Split-Path -Parent $py
+            $py3 = Join-Path $pyDir 'python3.exe'
+            if (-not (Test-Path $py3)) {
+              try { New-Item -ItemType HardLink -Path $py3 -Target $py -Force | Out-Null }
+              catch { try { Copy-Item -Path $py -Destination $py3 -Force } catch { } }
+            }
+            New-Item -ItemType Directory -Path $bindir -Force | Out-Null
+            $cmdShim = Join-Path $bindir 'python3.cmd'
+            [System.IO.File]::WriteAllText($cmdShim, "@echo off`r`n`"$py`" %*`r`n")
+            Add-PathDir $pyDir
+            Add-PathDir (Join-Path $pyDir 'Scripts')
+            Add-PathDir $bindir
+            if (Test-Path $py3) { $ok = $true; $detail = "python=$py；python3.exe=$py3；shim=$cmdShim" }
+            else { $detail = "python.exe 在 $py，但 python3.exe 创建失败"; $ok = $false }
+          } else {
+            $hit = $null
+            foreach ($b in @($t.bin)) { $hit = Find-FirstFile -Root $dest -Name ([string]$b); if ($hit) { break } }
+            if (-not $hit) {
+              # 有的安装器忽略 /D=（实测 UB-Mannheim Tesseract 的 NSIS 安装器）→ 落到默认目录。
+              # 用 robocopy 搬到 ToolsDir（X: 持久）后把默认目录的副本卸载掉；Copy-Item 在本机对这类 dll 会报 1450。
+              $defRoots = @()
+              if ($env:ProgramFiles) { $defRoots += (Join-Path $env:ProgramFiles ([string]$t.dest)) }
+              if (${env:ProgramFiles(x86)}) { $defRoots += (Join-Path ${env:ProgramFiles(x86)} ([string]$t.dest)) }
+              if ($env:LOCALAPPDATA) { $defRoots += (Join-Path $env:LOCALAPPDATA ('Programs\' + [string]$t.dest)) }
+              $robo = Join-Path $env:WINDIR 'System32\robocopy.exe'
+              foreach ($dr in $defRoots) {
+                if (-not $dr -or -not (Test-Path $dr)) { continue }
+                if ([System.IO.Path]::GetFullPath($dr).TrimEnd('\') -ieq [System.IO.Path]::GetFullPath($dest).TrimEnd('\')) { continue }
+                $srcHit = $null
+                foreach ($b in @($t.bin)) { $srcHit = Find-FirstFile -Root $dr -Name ([string]$b); if ($srcHit) { break } }
+                if (-not $srcHit) { continue }
+                Write-Warn2 "$name 被安装到默认目录 $dr（/D= 未生效），robocopy 搬到 $dest ..."
+                if (-not (Test-Path $dest)) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }
+                if (Test-Path $robo) {
+                  $rc = Invoke-Proc -FilePath $robo -Arguments @($dr, $dest, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:1') -TimeoutSec 600
+                  if ($rc.ExitCode -gt 7) { Write-Warn2 "robocopy 返回 exit=$($rc.ExitCode)" }
+                }
+                $un = Get-ChildItem -Path $dr -Filter '*-uninstall.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($un) {
+                  $ur = Invoke-Proc -FilePath $un.FullName -Arguments @('/S') -TimeoutSec 180
+                  Write-Info "已卸载默认目录副本（$($un.Name) /S exit=$($ur.ExitCode)）"
+                }
+                foreach ($b in @($t.bin)) { $hit = Find-FirstFile -Root $dest -Name ([string]$b); if ($hit) { break } }
+                if ($hit) { break }
+              }
+            }
+            if ($hit) {
+              Add-PathDir (Split-Path -Parent $hit)
+              Add-PathDir $dest
+              $ok = $true; $detail = "安装器完成：$hit"
+            } else {
+              $detail = "安装器返回 0，但 $dest 下没找到 $((@($t.bin)) -join '/')"; $ok = $false
+            }
+          }
         }
       }
       'npm' {
@@ -831,16 +984,24 @@ exit /b 0
         }
         if (-not $ok -and $t.PSObject.Properties['url'] -and $t.url) {
           $dest = Join-Path $ToolsDir ([string]$t.dest)
-          $dl = Join-Path $env:TEMP ("sa007-dl\" + $name + ".zip")
-          if (Download-File -Url ([string]$t.url) -OutFile $dl -Name $name) {
-            if (-not (Test-Path $dest)) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }
-            Expand-Archive -Path $dl -DestinationPath $dest -Force
-            Remove-Item -Force $dl -ErrorAction SilentlyContinue
-            $found = @{}
-            foreach ($b in @($t.bin)) { $h = Find-FirstFile -Root $dest -Name ([string]$b); if ($h) { $found[(Split-Path -Parent $h)] = $true } }
-            foreach ($d in $found.Keys) { Add-PathDir $d }
-            if ($found.Count -gt 0) { $ok = $true; $detail = "直链解压到 $dest（winget 不可用）" } else { $detail = '直链解压后未找到 bin' }
-          } else { $detail = 'winget 不可用且直链下载失败' }
+          # 幂等：dest 下已有清单声明的 bin → 跳过下载解压
+          $preFound = @{}
+          foreach ($b in @($t.bin)) { $h = Find-FirstFile -Root $dest -Name ([string]$b); if ($h) { $preFound[(Split-Path -Parent $h)] = $true } }
+          if (@($t.bin).Count -gt 0 -and $preFound.Count -gt 0) {
+            foreach ($d in $preFound.Keys) { Add-PathDir $d }
+            $ok = $true; $detail = "已解压在 $dest，跳过下载"
+          } else {
+            $dl = Join-Path $env:TEMP ("sa007-dl\" + $name + ".zip")
+            if (Download-File -Url ([string]$t.url) -OutFile $dl -Name $name) {
+              if (-not (Test-Path $dest)) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }
+              Expand-ZipFast -ZipPath $dl -Dest $dest
+              Remove-Item -Force $dl -ErrorAction SilentlyContinue
+              $found = @{}
+              foreach ($b in @($t.bin)) { $h = Find-FirstFile -Root $dest -Name ([string]$b); if ($h) { $found[(Split-Path -Parent $h)] = $true } }
+              foreach ($d in $found.Keys) { Add-PathDir $d }
+              if ($found.Count -gt 0) { $ok = $true; $detail = "直链解压到 $dest（winget 不可用）" } else { $detail = '直链解压后未找到 bin' }
+            } else { $detail = 'winget 不可用且直链下载失败' }
+          }
         }
         if (-not $ok -and -not $detail) { $detail = '无 winget 且清单无直链，需手工安装' }
       }
@@ -874,11 +1035,22 @@ exit /b 0
 function New-GenerateChromeNosandboxShim {
   $shim = Join-Path $bindir 'chrome-nosandbox.cmd'
   if (-not (Test-Path $bindir)) { New-Item -ItemType Directory -Path $bindir -Force | Out-Null }
+  $defaultBrowsers = Join-Path (Split-Path -Parent $ToolsDir) 'ms-playwright'
   $content = @'
 @echo off
 setlocal
 set "CHROME=%CHROME_EXE%"
 if not defined CHROME if defined CHROME_PATH if exist "%CHROME_PATH%" set "CHROME=%CHROME_PATH%"
+set "PWROOT=%PLAYWRIGHT_BROWSERS_PATH%"
+if not defined PWROOT if exist "__PWROOT__" set "PWROOT=__PWROOT__"
+if not defined PWROOT set "PWROOT=%LOCALAPPDATA%\ms-playwright"
+if not defined CHROME (
+  for /d %%D in ("%PWROOT%\chromium-*") do (
+    for /d %%E in ("%%~D\chrome-win*") do (
+      if exist "%%~E\chrome.exe" set "CHROME=%%~E\chrome.exe"
+    )
+  )
+)
 if not defined CHROME (
   for /d %%D in ("%LOCALAPPDATA%\ms-playwright\chromium-*") do (
     for /d %%E in ("%%~D\chrome-win*") do (
@@ -893,6 +1065,7 @@ if not defined CHROME (
 "%CHROME%" --headless=new --no-sandbox --disable-dev-shm-usage --disable-gpu %*
 exit /b %ERRORLEVEL%
 '@
+  $content = $content.Replace('__PWROOT__', $defaultBrowsers)
   [System.IO.File]::WriteAllText($shim, $content, (New-Object System.Text.ASCIIEncoding))
   Add-PathDir $bindir
 }
