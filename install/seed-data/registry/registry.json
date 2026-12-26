@@ -185,7 +185,7 @@
       "one_liner": "Headless JS-capable browser engine that fetches pages into markdown, HTML, or semantic trees.",
       "when_to_use": "抓取可执行JS的网页并转Markdown/HTML/语义树",
       "verified_basis": "原文件 实际效果（实测 2026-10-26）",
-      "note": "无渲染 JS 执行，出 markdown/html"
+      "note": "Windows 无官方构建 → lightpanda.cmd 兼容 shim（headless Chromium，经 chrome-nosandbox.cmd --dump-dom）；lightpanda version 输出替代说明+Chromium 版本，fetch/--dump markdown|semantic_tree 降级为 HTML DOM，serve/mcp 不支持"
     },
     {
       "tool_id": "cap-fetch-playwright-cli",
@@ -282,7 +282,7 @@
       "one_liner": "Tavily CLI for web search, page extraction, crawling and research, with JSON output for agents.",
       "when_to_use": "需要网页搜索、正文抽取或站点爬取时作补充与交叉验证",
       "verified_basis": "原文件 实际效果（实测 2026-10-26）",
-      "note": "2026-11-19 在生产机装好 tvly 1.0.1 并登录验证；未登录也有免费返回，登录去限流"
+      "note": "Windows: npm install -g @tavily/cli → tvly.cmd 1.0.2（PATH）；TAVILY_API_KEY 由 .env 经 ApplyEnvFile 注入进程环境（--status 显示 Authenticated via TAVILY_API_KEY）"
     },
     {
       "tool_id": "cap-fetch-yt-dlp",
@@ -572,7 +572,7 @@
       "one_liner": "Run SEO audits, page diagnostics, and content/schema optimization with bundled skills and scripts.",
       "when_to_use": "执行全站或单页SEO审计、内容诊断与结构化优化。",
       "verified_basis": "原文件 实际效果（实测 2026-10-26）",
-      "note": "入口为种子内启动器（相对部署根目录，自带 runtime.py 同级）"
+      "note": "入口为种子内启动器（无扩展名 bash 脚本，相对部署根目录）；Windows: shebang 判定 → Git Bash 执行，相对路径按仓库根解析（SUPER_AGENT_REPO_ROOT 可配）"
     },
     {
       "tool_id": "cap-seo-seo-gateway",
@@ -807,7 +807,7 @@
       "one_liner": "Offline deterministic design anti-pattern detector for HTML, CSS, JSX, TSX, files, and URLs.",
       "when_to_use": "检测页面 UI 设计反模式并输出问题清单",
       "verified_basis": "原文件 实际效果（实测 2026-10-26）",
-      "note": "软链曾报 no engine binary，绝对路径可用（4.7.0）；引擎 0.1.16"
+      "note": "Windows：引擎 impeccable-windows-x64.exe（engine-v0.1.16，sha256 校验）落 tools\\bin\\impeccable.exe，走 PATH；仓库内 impeccable.cmd / sh 启动器仍可用；IMPECCABLE_SKILL_DIR 可配"
     },
     {
       "tool_id": "cap-design-hallmark-skill",
@@ -1092,7 +1092,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/root/super-agent-007/tools/scripts/lean-ctx-wrapper.sh",
+      "entry_point": "tools/lean-ctx",
       "param_schema": {},
       "output_contract": "退出码 0 为成功；失败返回 code 与 stderr 头 600 字；输出截断 8MB",
       "status_triad": {
@@ -1106,7 +1106,7 @@
       "one_liner": "Compress terminal and file outputs to cut token usage and operational noise.",
       "when_to_use": "压缩终端与文件输出、降低 token 消耗或做工具体检时用",
       "verified_basis": "no3-tools.md 2026-11-16 盘点（版本+运行）",
-      "note": "包装器已处理 pathjail（--root=文件父目录）；重复读用 -m diff"
+      "note": "007 独立实现 tools/lean-ctx（仓库内 python 脚本）；Windows 相对路径按仓库根解析（SUPER_AGENT_REPO_ROOT 可配），不再经 Linux 包装器 /root/.local/bin/lean-ctx"
     },
     {
       "tool_id": "cap-ops-llmtrim",
@@ -1833,7 +1833,7 @@
       "one_liner": "Run layered Semgrep security audit on code files or directories and output candidate findings.",
       "when_to_use": "对代码文件或目录执行安全审计并输出候选发现",
       "verified_basis": "第 19 步第 4 批种子核验 + semgrep 1.182.1 已装（2026-11-18）",
-      "note": "本地规则快照在 007 上缺失，默认回落 registry 在线规则；OUT_DIR 建议显式设置"
+      "note": "Windows: service 相对路径 tools/scripts/run-audit.sh 按仓库根解析 → Git Bash 执行；脚本内部 semgrep 走 PATH"
     },
     {
       "tool_id": "cap-ops-magick",
@@ -1925,7 +1925,7 @@
       "one_liner": "Mechanical capability catalog drift check for command presence, entry freshness, and version snapshots.",
       "when_to_use": "检查能力目录命令在位、条目时效和版本快照差异",
       "verified_basis": "第 19 步第 4 批种子核验（文件数对上，2026-11-18）",
-      "note": "硬编码 CAP=/data/workspace/CAPABILITIES（三号路径），007 上第 2 节为空；只看第 1、3 节"
+      "note": "Windows: service 相对路径 tools/scripts/cap-drift.sh 按仓库根解析 → Git Bash 执行"
     },
     {
       "tool_id": "cap-ops-script-cap-scan",
@@ -1948,7 +1948,7 @@
       "one_liner": "Scans filesystem executables to produce a capability candidate inventory for ops.",
       "when_to_use": "需要盘点系统可执行文件、生成能力候选清单时使用",
       "verified_basis": "第 19 步第 4 批种子核验（文件数对上，2026-11-18）",
-      "note": "还扫 /data/tools/*/bin（三号路径，007 上为空）；脚本类能力不在清单里"
+      "note": "Windows: service 相对路径 tools/scripts/cap-scan.sh 按仓库根解析 → Git Bash 执行"
     },
     {
       "tool_id": "cap-ops-script-chrome-cdp",
@@ -1971,16 +1971,16 @@
       "one_liner": "Start Chromium with CDP on 127.0.0.1:9222 for browser-tools connectivity.",
       "when_to_use": "需要让 browser-tools 连接 Chromium 的 CDP 调试端口时使用。",
       "verified_basis": "第 19 步第 4 批种子核验（文件数对上，2026-11-18）",
-      "note": "硬编码 /data/cache/ms-playwright/chromium-*（007 在 /root/.cache/ms-playwright），须改路径"
+      "note": "Windows: service 相对路径 tools/scripts/chrome-cdp.sh 按仓库根解析 → Git Bash 执行；已适配 Windows chromium 发现（CHROME_EXE / PLAYWRIGHT_BROWSERS_PATH 下 chromium-*/chrome-win*/chrome.exe，cygpath 转 profile 路径），CDP 实测 OK（/json/version 返回 Chrome/156）"
     },
     {
       "tool_id": "cap-ops-script-chrome-nosandbox",
       "category": "ops",
       "subcategory": "script",
-      "call_type": "service",
+      "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "tools/scripts/chrome-nosandbox",
+      "entry_point": "chrome-nosandbox",
       "param_schema": {},
       "output_contract": "退出码 0 为成功；失败返回 code 与 stderr 头 600 字；输出截断 8MB",
       "status_triad": {
@@ -1994,7 +1994,7 @@
       "one_liner": "Archived 3-line chrome-nosandbox script for comparison; on 007 use /usr/local/bin/chrome-nosandbox.",
       "when_to_use": "作为存档对照，核对 chrome-nosandbox 脚本差异",
       "verified_basis": "第 19 步第 4 批种子核验（文件数对上，2026-11-18）",
-      "note": "三号版硬编码 /data/cache/ms-playwright（007 上无此路径）；实跑走 /usr/local/bin/chrome-nosandbox"
+      "note": "存档脚本；Windows 指向 PATH 上的 chrome-nosandbox.cmd（Playwright chromium --headless=new --dump-dom；已修 CHROME_PATH 指向自身时的递归）"
     },
     {
       "tool_id": "cap-ops-script-inventory",
@@ -2017,7 +2017,7 @@
       "one_liner": "Create a timestamped environment inventory report covering system, routes, tools, and CLI availability.",
       "when_to_use": "生成环境盘点快照，记录系统、路由、工具和 CLI 状态",
       "verified_basis": "第 19 步第 4 批种子核验（文件数对上，2026-11-18）",
-      "note": "读 /data/bot-gateway.js、/data/tools/*（三号路径），007 上路由/tools 节为空"
+      "note": "Windows: service 相对路径 tools/scripts/inventory.sh 按仓库根解析 → Git Bash 执行；脚本内部读 /etc/os-release、free、df（Linux 口径），Windows 输出有限"
     },
     {
       "tool_id": "cap-ops-script-inventory2",
@@ -2040,7 +2040,7 @@
       "one_liner": "Run full environment inventory script to collect routes, skills, and tool versions.",
       "when_to_use": "需要完整盘点环境、路由、skills 和工具版本时使用。",
       "verified_basis": "第 19 步第 4 批种子核验（文件数对上，2026-11-18）",
-      "note": "读 /data/bot-gateway.js、/root/.agents/skills/*（三号路径），007 上 skills 在 tools/skills/"
+      "note": "Windows: service 相对路径 tools/scripts/inventory2.sh 按仓库根解析 → Git Bash 执行；脚本内部硬编码 /root/... 路径（Linux 口径）"
     },
     {
       "tool_id": "cap-ops-script-link-selftest",
@@ -2086,7 +2086,7 @@
       "one_liner": "Zero-dependency Node TOTP library for xinxin-link; call current(secret, unixSeconds) to get a time-based code.",
       "when_to_use": "生成 xinxin-link 的 TOTP 动态验证码",
       "verified_basis": "第 19 步第 4 批种子核验（文件数对上，2026-11-18）",
-      "note": "是库不是 CLI，须 require 后调 current(secret, unix秒)；secret 来自 link.env"
+      "note": "Windows: service 相对路径 tools/scripts/totp.js 按仓库根解析 → node 执行（零依赖 node 内置 crypto）；是库不是 CLI，须 require 后调 current(secret, unix秒)"
     },
     {
       "tool_id": "cap-ops-tesseract",
@@ -2172,7 +2172,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/root/super-agent-007/tools/dispatch-guard",
+      "entry_point": "tools/dispatch-guard",
       "param_schema": {},
       "output_contract": "退出码 0 为放行（ALLOW）；1 为禁发（BLOCK）；2 为查不到（ERROR，按禁发处理）；输出为查表，贴回执",
       "status_triad": {
@@ -2186,7 +2186,7 @@
       "one_liner": "Prevents duplicate GitHub batch dispatch by checking running/queued runs and fingerprints; records after dispatch.",
       "when_to_use": "GitHub 批量派单前查重防重复，成功后登记指纹。",
       "verified_basis": "2026-11-23 改革第 4 阶段实测（ALLOW exit 0 / 同指纹 BLOCK / 工作流不存在 exit 2）",
-      "note": "007 本机独立版；不跨机调三号的 dispatch-guard.sh；gh 已认证（ip9988001，repo+workflow 权限）。"
+      "note": "007 本机独立版（python shebang，仓库内相对路径）；Windows 由 python 解释器执行，仓库根可配 SUPER_AGENT_REPO_ROOT。gh 已认证（ip9988001，repo+workflow 权限）"
     },
     {
       "tool_id": "forge-cloudflare-zone-annotator",
@@ -2838,7 +2838,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/usr/local/bin/dotenv",
+      "entry_point": "dotenv",
       "param_schema": null,
       "output_contract": "stdout 输出处理结果，exit 0 为成功，非 0 为失败",
       "status_triad": {
@@ -2852,7 +2852,7 @@
       "one_liner": "Manage .env files: get, set, unset, list keys, and run commands with loaded environment variables.",
       "when_to_use": "管理 .env 文件的读写、删除与带环境变量运行命令",
       "verified_basis": "",
-      "note": ""
+      "note": "Windows: uv tool install 'python-dotenv[cli]' → tools\\bin\\dotenv.exe（CLI 需 [cli] extra）"
     },
     {
       "tool_id": "auto-edge-playback",
@@ -2907,7 +2907,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/opt/007-venv/bin/htmldate",
+      "entry_point": "htmldate",
       "param_schema": null,
       "output_contract": "stdout 输出处理结果，exit 0 为成功，非 0 为失败",
       "status_triad": {
@@ -2921,7 +2921,7 @@
       "one_liner": "Extract publication or updated dates from HTML pages and URLs.",
       "when_to_use": "从网页或HTML中提取发布日期",
       "verified_basis": "",
-      "note": ""
+      "note": "Windows: uv tool install htmldate → tools\\bin\\htmldate.exe"
     },
     {
       "tool_id": "auto-idna",
@@ -2930,7 +2930,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/usr/local/bin/idna",
+      "entry_point": "idna",
       "param_schema": null,
       "output_contract": "stdout 输出处理结果，exit 0 为成功，非 0 为失败",
       "status_triad": {
@@ -2944,7 +2944,7 @@
       "one_liner": "Convert internationalized domain names between Unicode and ASCII forms.",
       "when_to_use": "转换国际化域名的 Unicode 与 ASCII 形式",
       "verified_basis": "",
-      "note": ""
+      "note": "Windows: uv tool install idna → tools\\bin\\idna.exe（即 python -m idna 的 CLI）"
     },
     {
       "tool_id": "auto-jsonschema",
@@ -2953,7 +2953,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/usr/local/bin/jsonschema",
+      "entry_point": "jsonschema",
       "param_schema": null,
       "output_contract": "stdout 输出处理结果，exit 0 为成功，非 0 为失败",
       "status_triad": {
@@ -2967,7 +2967,7 @@
       "one_liner": "CLI for validating JSON instances against a JSON Schema.",
       "when_to_use": "验证 JSON 数据是否符合指定 JSON Schema",
       "verified_basis": "",
-      "note": ""
+      "note": "Windows: uv tool install jsonschema → tools\\bin\\jsonschema.exe（上游 CLI 已标 deprecated，仍可用）"
     },
     {
       "tool_id": "auto-lean-ctx",
@@ -2976,7 +2976,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/root/.local/bin/lean-ctx",
+      "entry_point": "tools/lean-ctx",
       "param_schema": null,
       "output_contract": "stdout 输出处理结果，exit 0 为成功，非 0 为失败",
       "status_triad": {
@@ -2990,7 +2990,7 @@
       "one_liner": "Context gateway CLI for AI agents: compress output, manage MCP tools, and set up integrations.",
       "when_to_use": "压缩AI代理上下文并管理MCP工具",
       "verified_basis": "",
-      "note": ""
+      "note": "Windows: 仓库内独立实现 tools/lean-ctx（python shebang），相对路径按仓库根解析（SUPER_AGENT_REPO_ROOT 可配）"
     },
     {
       "tool_id": "auto-markdown-it",
@@ -2999,7 +2999,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/usr/local/bin/markdown-it",
+      "entry_point": "markdown-it",
       "param_schema": null,
       "output_contract": "stdout 输出处理结果，exit 0 为成功，非 0 为失败",
       "status_triad": {
@@ -3013,7 +3013,7 @@
       "one_liner": "Convert Markdown files or standard input to HTML and print the generated markup to stdout.",
       "when_to_use": "将 Markdown 文件或标准输入转换为 HTML",
       "verified_basis": "",
-      "note": ""
+      "note": "Windows: npm install -g markdown-it → node 全局 markdown-it.cmd（PATH）"
     },
     {
       "tool_id": "auto-ollama",
@@ -3045,7 +3045,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/opt/007-venv/bin/trafilatura",
+      "entry_point": "trafilatura",
       "param_schema": null,
       "output_contract": "stdout 输出处理结果，exit 0 为成功，非 0 为失败",
       "status_triad": {
@@ -3059,7 +3059,7 @@
       "one_liner": "Extract clean main text and metadata from web pages or files, with crawling and batch export support.",
       "when_to_use": "从网页或批量文件提取正文、元数据并导出多种格式",
       "verified_basis": "",
-      "note": ""
+      "note": "Windows: uv tool install trafilatura → tools\\bin\\trafilatura.exe"
     },
     {
       "tool_id": "auto-uvicorn",
@@ -3068,7 +3068,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/usr/local/bin/uvicorn",
+      "entry_point": "uvicorn",
       "param_schema": null,
       "output_contract": "stdout 输出处理结果，exit 0 为成功，非 0 为失败",
       "status_triad": {
@@ -3082,7 +3082,7 @@
       "one_liner": "Run ASGI web applications with uvicorn, supporting auto-reload and multiple workers.",
       "when_to_use": "启动ASGI Web应用服务器，支持热重载与多进程",
       "verified_basis": "",
-      "note": ""
+      "note": "Windows: uv tool install uvicorn → tools\\bin\\uvicorn.exe"
     },
     {
       "tool_id": "auto-xray",
@@ -3091,7 +3091,7 @@
       "call_type": "cli",
       "trigger_prefix": "",
       "pre_command": "",
-      "entry_point": "/usr/local/bin/xray",
+      "entry_point": "xray",
       "param_schema": null,
       "output_contract": "stdout 输出处理结果，exit 0 为成功，非 0 为失败",
       "status_triad": {
@@ -3105,7 +3105,7 @@
       "one_liner": "Xray proxy platform to run proxies, convert configs, and generate TLS/keys.",
       "when_to_use": "搭建或运行 Xray 代理，转换配置并生成 TLS/密钥参数",
       "verified_basis": "",
-      "note": ""
+      "note": "Windows: Xray-core 官方 Xray-windows-64.zip → tools\\bin\\xray.exe（+ geoip.dat/geosite.dat）"
     },
     {
       "tool_id": "auto-yarnpkg",

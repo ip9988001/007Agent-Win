@@ -841,6 +841,9 @@ func ProbeEntry(e Entry) error {
 		return nil
 	case "service":
 		first := strings.Fields(ep)[0]
+		// 平台差异：Windows 上相对脚本路径按仓库根解析（服务 cwd 不是仓库根），
+		// Unix 上原样返回。
+		first = resolveServiceEntryPath(first)
 		info, err := os.Stat(first)
 		if err != nil {
 			return fmt.Errorf("registry probe: 脚本 %q 不存在: %v", first, err)

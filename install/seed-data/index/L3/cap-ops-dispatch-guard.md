@@ -7,7 +7,7 @@ Prevents duplicate GitHub batch dispatch by checking running/queued runs and fin
 GitHub 批量派单前查重防重复，成功后登记指纹。
 
 ## 怎么调
-入口：`/root/super-agent-007/tools/dispatch-guard`
+入口：`tools/dispatch-guard`（仓库相对路径；Windows 按仓库根解析后由 python 执行，SUPER_AGENT_REPO_ROOT 可配）
 
 ## 来源
 锻造注册（蓝图 ，风险 ）。

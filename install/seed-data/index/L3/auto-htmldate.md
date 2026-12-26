@@ -7,7 +7,7 @@ Extract publication or updated dates from HTML pages and URLs.
 从网页或HTML中提取发布日期
 
 ## 怎么调
-入口：`/opt/007-venv/bin/htmldate`
+入口：`htmldate`（Windows：tools\bin\htmldate.exe，uv tool）
 
 ## 来源
 锻造注册（蓝图 ，风险 ）。

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"007-super-agent/internal/winenv"
 )
@@ -21,6 +20,14 @@ import (
 //  3. 其余不存在 → 原样报「不存在」。
 func probePathEntry(first string) error {
 	info, err := os.Stat(first)
+	if err != nil && !filepath.IsAbs(first) && !winenv.IsUnixAbsolute(first) {
+		// 相对路径入口（tools/scripts/*.sh、tools/seo-toolkit/.../claude-seo 等）：
+		// 进程 cwd 可能不是仓库根（服务下是 System32），按仓库根再解析一次。
+		if r := winenv.ResolveRepoPath(first); r != first {
+			first = r
+			info, err = os.Stat(first)
+		}
+	}
 	if err != nil {
 		if winenv.IsUnixAbsolute(first) {
 			if alias, ok := winenv.UnixPathAlias(first); ok {
@@ -41,25 +48,33 @@ func probePathEntry(first string) error {
 
 // probeInterpreter 检查 Windows 上脚本入口所需的解释器是否可用：
 // .sh 需要 Git Bash（bash.exe），.py 需要可用的 python/python3，
-// .js/.cjs/.mjs 需要 node。非脚本扩展名（.exe/.cmd/...）直接通过。
+// .js/.cjs/.mjs 需要 node；无扩展名脚本按 shebang 判定（与 winenv.AdaptArgv
+// 同一口径：#!/bin/sh → Git Bash、#!/usr/bin/env python3 → python、
+// #!/usr/bin/env node → node）。原生扩展名（.exe/.cmd/...）直接通过。
 func probeInterpreter(path string) error {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".sh":
+	switch winenv.ScriptKind(path) {
+	case "bash":
 		if winenv.GitBash() == "" {
 			return fmt.Errorf("registry probe: %q 需要 Git Bash（bash.exe），未找到", path)
 		}
-	case ".py":
+	case "python":
 		if winenv.Python() == "" {
 			return fmt.Errorf("registry probe: %q 需要可用的 python/python3 解释器，未找到", path)
 		}
-	case ".js", ".cjs", ".mjs":
+	case "node":
 		if winenv.Node() == "" {
 			return fmt.Errorf("registry probe: %q 需要 node，未找到", path)
 		}
-	case ".ps1":
+	case "ps1":
 		if winenv.PowerShell() == "" {
 			return fmt.Errorf("registry probe: %q 需要 PowerShell，未找到", path)
 		}
 	}
 	return nil
+}
+
+// resolveServiceEntryPath 解析 service 条目的脚本路径：相对路径按仓库根解析
+// （服务进程 cwd 是 System32，不是仓库根）；绝对路径原样返回。
+func resolveServiceEntryPath(first string) string {
+	return winenv.ResolveRepoPath(first)
 }

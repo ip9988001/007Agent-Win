@@ -7,7 +7,7 @@ Run ASGI web applications with uvicorn, supporting auto-reload and multiple work
 启动ASGI Web应用服务器，支持热重载与多进程
 
 ## 怎么调
-入口：`/usr/local/bin/uvicorn`
+入口：`uvicorn`（Windows：tools\bin\uvicorn.exe，uv tool）
 
 ## 来源
 锻造注册（蓝图 ，风险 ）。

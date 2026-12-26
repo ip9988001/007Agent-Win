@@ -1,6 +1,6 @@
 {
     "schema":  1,
-    "generated_at":  "2026-12-26T14:57:53Z",
+    "generated_at":  "2026-12-26T16:17:13Z",
     "root":  "X:\\000777",
     "machine_path_x":  [
                            "X:\\000777\\tools\\uv",
@@ -48,7 +48,9 @@
                         "GOMODCACHE":  "X:\\000777\\tools\\gopath\\pkg\\mod",
                         "GOCACHE":  "X:\\000777\\tools\\gocache",
                         "GOPROXY":  "https://goproxy.cn,direct",
-                        "GOFLAGS":  "-mod=readonly"
+                        "GOFLAGS":  "-mod=readonly",
+                        "SUPER_AGENT_REPO_ROOT":  "X:\\000777\\win-007",
+                        "IMPECCABLE_SKILL_DIR":  "X:\\000777\\win-007\\tools\\skills\\impeccable"
                     },
     "user_env":  {
 

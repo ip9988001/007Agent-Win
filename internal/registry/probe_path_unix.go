@@ -25,3 +25,7 @@ func probePathEntry(first string) error {
 
 // probeInterpreter 在 Unix 上不额外检查解释器（shebang 由内核处理）。
 func probeInterpreter(string) error { return nil }
+
+// resolveServiceEntryPath 在 Unix 上原样返回（相对路径按进程 cwd 解析，
+// 与 Linux 部署 systemd WorkingDirectory=仓库根 的口径一致）。
+func resolveServiceEntryPath(first string) string { return first }

@@ -7,7 +7,7 @@ Manage .env files: get, set, unset, list keys, and run commands with loaded envi
 管理 .env 文件的读写、删除与带环境变量运行命令
 
 ## 怎么调
-入口：`/usr/local/bin/dotenv`
+入口：`dotenv`（Windows：tools\bin\dotenv.exe，uv tool）
 
 ## 来源
 锻造注册（蓝图 ，风险 ）。

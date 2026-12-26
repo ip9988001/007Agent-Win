@@ -77,3 +77,61 @@ func TestProbeEntryWindowsScripts(t *testing.T) {
 		t.Fatalf(".py cli 探针应通过（python 可用）：%v", err)
 	}
 }
+
+// makeProbeRepo 造一个最小仓库骨架（tools/scripts + install），供相对路径解析测试用。
+func makeProbeRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, d := range []string{filepath.Join("tools", "scripts"), "install"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// TestProbeEntryWindowsRepoRelative：service/cli 的相对 entry_point 按仓库根
+// （SUPER_AGENT_REPO_ROOT 可配）解析，不依赖进程 cwd；无扩展名脚本按 shebang
+// 判解释器（与 winenv.AdaptArgv 同口径）。
+func TestProbeEntryWindowsRepoRelative(t *testing.T) {
+	root := makeProbeRepo(t)
+	t.Setenv("SUPER_AGENT_REPO_ROOT", root)
+
+	sh := filepath.Join(root, "tools", "scripts", "rel.sh")
+	if err := os.WriteFile(sh, []byte("#!/bin/sh\necho hi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if winenv.GitBash() != "" {
+		if err := ProbeEntry(Entry{CallType: "service", EntryPoint: "tools/scripts/rel.sh"}); err != nil {
+			t.Fatalf("service 相对路径（仓库根解析）应通过：%v", err)
+		}
+		if err := ProbeEntry(Entry{CallType: "cli", EntryPoint: "tools/scripts/rel.sh"}); err != nil {
+			t.Fatalf("cli 相对路径（仓库根解析）应通过：%v", err)
+		}
+	}
+	if err := ProbeEntry(Entry{CallType: "service", EntryPoint: "tools/scripts/no-such-rel.sh"}); err == nil {
+		t.Fatal("仓库根下也不存在的相对路径必须探针失败")
+	}
+
+	// 无扩展名 + python shebang → 需要 python；与 .py 同口径。
+	lean := filepath.Join(root, "tools", "lean-ctx")
+	if err := os.WriteFile(lean, []byte("#!/usr/bin/env python3\nprint('x')\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if winenv.Python() == "" {
+		if err := ProbeEntry(Entry{CallType: "cli", EntryPoint: "tools/lean-ctx"}); err == nil {
+			t.Fatal("无 python 时无扩展名 python 脚本应探针失败")
+		}
+	} else if err := ProbeEntry(Entry{CallType: "cli", EntryPoint: "tools/lean-ctx"}); err != nil {
+		t.Fatalf("无扩展名 python 脚本（shebang 判定）应通过：%v", err)
+	}
+
+	// 无 shebang 的无扩展名文件不算可执行脚本。
+	plain := filepath.Join(root, "tools", "plain")
+	if err := os.WriteFile(plain, []byte("just text\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ProbeEntry(Entry{CallType: "service", EntryPoint: "tools/plain"}); err == nil {
+		t.Fatal("无扩展名且无 shebang 的文件应探针失败")
+	}
+}

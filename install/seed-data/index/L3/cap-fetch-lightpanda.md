@@ -21,6 +21,8 @@ lightpanda mcp                                  # 当 MCP server（stdio）
 lightpanda fetch <url> --cookie cookies.txt --cookie-jar /tmp/jar.json --dump markdown
 ```
 
+> Windows 替代：`lightpanda` = `lightpanda.cmd` 兼容 shim（headless Chromium，经 `chrome-nosandbox.cmd --dump-dom`）。`lightpanda version` 输出替代说明 + Chromium 版本；`fetch <url>` / `<url>` 输出渲染后的 HTML DOM；`--dump markdown|semantic_tree` 兼容接受但降级为 HTML；`serve` / `mcp` 不支持。
+
 ## 来源
 锻造注册（蓝图 ，风险 ）。
 

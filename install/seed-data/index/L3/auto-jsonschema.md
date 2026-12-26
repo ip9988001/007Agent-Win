@@ -7,7 +7,7 @@ CLI for validating JSON instances against a JSON Schema.
 验证 JSON 数据是否符合指定 JSON Schema
 
 ## 怎么调
-入口：`/usr/local/bin/jsonschema`
+入口：`jsonschema`（Windows：tools\bin\jsonschema.exe，uv tool）
 
 ## 来源
 锻造注册（蓝图 ，风险 ）。

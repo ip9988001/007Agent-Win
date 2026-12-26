@@ -7,7 +7,7 @@ Extract clean main text and metadata from web pages or files, with crawling and 
 从网页或批量文件提取正文、元数据并导出多种格式
 
 ## 怎么调
-入口：`/opt/007-venv/bin/trafilatura`
+入口：`trafilatura`（Windows：tools\bin\trafilatura.exe，uv tool）
 
 ## 来源
 锻造注册（蓝图 ，风险 ）。

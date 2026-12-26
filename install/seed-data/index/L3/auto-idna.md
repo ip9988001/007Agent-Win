@@ -7,7 +7,7 @@ Convert internationalized domain names between Unicode and ASCII forms.
 转换国际化域名的 Unicode 与 ASCII 形式
 
 ## 怎么调
-入口：`/usr/local/bin/idna`
+入口：`idna`（Windows：tools\bin\idna.exe，uv tool）
 
 ## 来源
 锻造注册（蓝图 ，风险 ）。

@@ -7,6 +7,8 @@ Compress terminal and file outputs to cut token usage and operational noise.
 压缩终端与文件输出、降低 token 消耗或做工具体检时用
 
 ## 怎么调
+入口：`tools/lean-ctx`（仓库内独立实现；Windows 按仓库根解析后由 python 执行）
+
 ```
 lean-ctx -c "cmd"        # 跑命令 + 压缩输出（日常主力）
 lean-ctx raw "cmd"       # 同上但原始输出（逃生口，等价 LEAN_CTX_RAW=1）

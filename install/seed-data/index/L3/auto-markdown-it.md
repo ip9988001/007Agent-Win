@@ -7,7 +7,7 @@ Convert Markdown files or standard input to HTML and print the generated markup 
 将 Markdown 文件或标准输入转换为 HTML
 
 ## 怎么调
-入口：`/usr/local/bin/markdown-it`
+入口：`markdown-it`（Windows：npm 全局 markdown-it.cmd）
 
 ## 来源
 锻造注册（蓝图 ，风险 ）。

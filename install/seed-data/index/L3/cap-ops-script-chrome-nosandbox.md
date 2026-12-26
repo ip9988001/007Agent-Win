@@ -7,7 +7,7 @@ Archived 3-line chrome-nosandbox script for comparison; on 007 use /usr/local/bi
 作为存档对照，核对 chrome-nosandbox 脚本差异
 
 ## 怎么调
-入口：`tools/scripts/chrome-nosandbox`
+入口：`chrome-nosandbox`（Windows：PATH 上的 chrome-nosandbox.cmd；原存档脚本在 tools/scripts/chrome-nosandbox）
 
 ## 来源
 锻造注册（蓝图 ，风险 ）。
