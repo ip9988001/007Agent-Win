@@ -45,6 +45,11 @@
 .PARAMETER EnvFile
   .env 路径。默认 %ProgramData%\super-agent\.env。
 
+.PARAMETER WorkspaceDir
+  007 工作区目录（写入 .env 的 WORKSPACE_DIR，并创建目录）。默认 C:\007-Workspace。
+  .env 已存在时不覆盖已有 WORKSPACE_DIR；不存在该键时补写 WORKSPACE_DIR 与
+  WORKSPACE_STRICT=1。可随时改 .env 的 WORKSPACE_DIR / WORKSPACE_ALLOW。
+
 .PARAMETER PlaywrightDir
   Playwright 浏览器目录（写入 PLAYWRIGHT_BROWSERS_PATH，并烘进 chrome-nosandbox.cmd）。
   默认 %LOCALAPPDATA%\ms-playwright。
@@ -97,6 +102,7 @@ param(
   [string]$ToolsDir = 'C:\tools',
   [switch]$SkipOllama,
   [string]$EnvFile = '',
+  [string]$WorkspaceDir = 'C:\007-Workspace',
   [string]$PlaywrightDir = '',
   [string]$OllamaDir = '',
   [string]$OllamaModelsDir = '',
@@ -126,6 +132,8 @@ try {
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $DataDir) { $DataDir = Join-Path $env:ProgramData 'super-agent\data' }
 if (-not $EnvFile) { $EnvFile = Join-Path $env:ProgramData 'super-agent\.env' }
+if (-not $WorkspaceDir) { $WorkspaceDir = 'C:\007-Workspace' }
+$WorkspaceDir = [System.IO.Path]::GetFullPath($WorkspaceDir)
 # 所有会被写进环境变量的目录都来自参数；默认值是 Windows 标准 C: 位置（见上 .PARAMETER）。
 if (-not $PlaywrightDir) {
   $localBase = $env:LOCALAPPDATA
@@ -465,6 +473,7 @@ Write-Host '============================================================'
 Write-Host ' 007 super-agent · Windows 安装（L2）'
 Write-Host (" InstallDir={0}  DataDir={1}  ToolsDir={2}  Tools={3}  DryRun={4}" -f $InstallDir, $DataDir, $ToolsDir, $(if ($SkipTools) { '(skip)' } else { $Tools }), [bool]$DryRun)
 Write-Host (" EnvFile={0}  PlaywrightDir={1}" -f $EnvFile, $PlaywrightDir)
+Write-Host (" WorkspaceDir={0}  RepoRoot={1}" -f $WorkspaceDir, $script:RepoRoot)
 Write-Host (" Ollama={0}  OllamaModels={1}  OllamaTask={2}" -f $OllamaDir, $OllamaModelsDir, $OllamaTaskName)
 Write-Host (" UvDir={0}  NpmPrefix={1}  NpmCache={2}  PipCache={3}" -f $UvDir, $NpmPrefix, $NpmCacheDir, $PipCacheDir)
 Write-Host (" Admin={0}  PATH scope={1}  PS={2}" -f $script:IsAdmin, $script:PathScope, $PSVersionTable.PSVersion.ToString())
@@ -539,12 +548,12 @@ foreach ($d in @($bindir, $toolsBin)) {
 }
 
 if ($DryRun) {
-  Write-Info "DryRun: 将创建目录 $InstallDir、$bindir、$DataDir、$ToolsDir、$toolsBin、$($script:EnvDir)"
+  Write-Info "DryRun: 将创建目录 $InstallDir、$bindir、$DataDir、$ToolsDir、$toolsBin、$($script:EnvDir)、$WorkspaceDir"
 } else {
-  foreach ($d in @($InstallDir, $bindir, $DataDir, $ToolsDir, $toolsBin, $script:EnvDir)) {
+  foreach ($d in @($InstallDir, $bindir, $DataDir, $ToolsDir, $toolsBin, $script:EnvDir, $WorkspaceDir)) {
     if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
   }
-  Write-Ok "目录就绪：$InstallDir / $DataDir / $ToolsDir"
+  Write-Ok "目录就绪：$InstallDir / $DataDir / $ToolsDir / workspace=$WorkspaceDir"
 }
 
 # 3.1 组件二进制（预编译优先：Release 包 / 离线机免 Go）
@@ -710,6 +719,12 @@ ADVISOR_MODE=off
 TIMEOUT_SEC=120
 MAX_OUTPUT_CHARS=8000
 DATA_DIR=$DataDir
+# 工作区（阶段 10）：默认 C:\007-Workspace（安装参数 -WorkspaceDir 可覆盖）。
+# WORKSPACE_STRICT=1 时写/改/删与 bash 只允许在工作区及 WORKSPACE_ALLOW 白名单内；
+# 读默认放开（WORKSPACE_STRICT_READ=1 可更严）；0 可关闭围栏（仍保留工作区为默认目录）。
+WORKSPACE_DIR=$WorkspaceDir
+WORKSPACE_STRICT=1
+# WORKSPACE_ALLOW=D:\my-project;C:\Users\me\work
 LISTEN_ADDR=127.0.0.1:6262
 MODE=unrestricted
 SHADOW_MODE=0
@@ -747,7 +762,40 @@ SUPER_AGENT_BASH=<可选：同上，registry 探针对 .sh 用>
   }
   Add-ReportEntry -Name '.env' -Category 'config' -Method 'template' -Status 'ok' -Detail $envPath
 }
+# Ensure-EnvKey：确保 .env 里有某个键。已存在且非空不覆盖；不存在或值为空才补写。
+function Ensure-EnvKey {
+  param([string]$Path, [string]$Key, [string]$Value)
+  if ($DryRun) {
+    Write-Info "DryRun: 将确保 .env 键 $Key=$Value（已存在且非空不覆盖）→ $Path"
+    return
+  }
+  $lines = New-Object System.Collections.Generic.List[string]
+  if (Test-Path -LiteralPath $Path) {
+    $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    $raw = $raw.TrimStart([char]0xFEFF)
+    foreach ($l in ($raw -split "`r?`n")) { $lines.Add([string]$l) }
+  }
+  $pattern = '^\s*' + [regex]::Escape($Key) + '\s*='
+  $emptyPattern = '^\s*' + [regex]::Escape($Key) + '\s*=\s*$'
+  $found = $false
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -match $pattern) {
+      if ($lines[$i] -match $emptyPattern) { $lines[$i] = "$Key=$Value" }
+      $found = $true
+      break
+    }
+  }
+  if (-not $found) { $lines.Add("$Key=$Value") }
+  $text = ($lines -join "`r`n")
+  if (-not $text.EndsWith("`n")) { $text += "`r`n" }
+  $dir = Split-Path -Parent $Path
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  [System.IO.File]::WriteAllText($Path, $text, (New-Object System.Text.UTF8Encoding($false)))
+}
 Write-EnvTemplate
+# 已有 .env（幂等重装）：补齐工作区键，不动其它键与密钥；已有 WORKSPACE_DIR 不覆盖。
+Ensure-EnvKey -Path $EnvFile -Key 'WORKSPACE_DIR' -Value $WorkspaceDir
+Ensure-EnvKey -Path $EnvFile -Key 'WORKSPACE_STRICT' -Value '1'
 Set-EnvVar 'SUPER_AGENT_ENV' $EnvFile
 # Python UTF-8 模式（跨进程持久化）：避免 Python CLI 在 GBK 管道里打印 emoji 崩溃。
 Set-EnvVar 'PYTHONUTF8' '1'

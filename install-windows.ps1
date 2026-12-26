@@ -12,6 +12,7 @@
     InstallDir        C:\sa007
     DataDir           %ProgramData%\super-agent\data
     EnvFile           %ProgramData%\super-agent\.env
+    WorkspaceDir      C:\007-Workspace（007 的默认工作区，写入 .env 的 WORKSPACE_DIR）
     ToolsDir          C:\tools
     PlaywrightDir     %LOCALAPPDATA%\ms-playwright
     OllamaDir         %LOCALAPPDATA%\Programs\Ollama
@@ -48,6 +49,7 @@ param(
   [string]$ToolsDir = 'C:\tools',
   [switch]$SkipOllama,
   [string]$EnvFile = '',
+  [string]$WorkspaceDir = 'C:\007-Workspace',
   [string]$PlaywrightDir = '',
   [string]$OllamaDir = '',
   [string]$OllamaModelsDir = '',

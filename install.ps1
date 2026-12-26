@@ -13,14 +13,17 @@
   流程：
     1) 管理员自提权（非管理员且未 -NoElevate → 用 Start-Process -Verb RunAs 带原参数重启本脚本）
     2) 解析/下载 Release 包 007Agent-Win-win64.zip（GitHub latest API → fallback v1.0.0 固定地址），
-       解压到 %TEMP%\007Agent-Win-<guid>
-    3) 调用包内 install-windows.ps1（自动复用包内预编译 bin\super-agent.exe，免 Go）：
-       组件 → 数据种子 131:131 → .env 模板 → 工具（-Tools all|core）
+       解压到 %TEMP%\007Agent-Win-<guid> 暂存，再部署到持久目录 <InstallDir>\repo（默认 C:\sa007\repo）。
+       持久 repo 目录不随临时目录删除：计划任务 wrapper 的 cd /d、registry 里的仓库脚本
+       （tools/scripts/*.sh、tools/lean-ctx 等）、SUPER_AGENT_REPO_ROOT 都指向它。
+    3) 调用 <InstallDir>\repo\install-windows.ps1（自动复用包内预编译 bin\super-agent.exe，免 Go）：
+       组件 → 数据种子 131:131 → .env 模板（含 WORKSPACE_DIR）→ 工具（-Tools all|core）
     4) 密钥：DEEPSEEK_API_KEY（参数 > 环境变量 > 交互输入 > 占位 sk-placeholder-set-in-webui）只写 .env；
        PROMPT_KEY 仅当显式传 -PromptKey 或环境已有才写入（Release exe 已内置，无需配置）
     5) 可选 Ollama（install\install-ollama.ps1，默认做，-SkipOllama 跳过）
-    6) 可选服务/计划任务（-SkipService / -SkipTasks），等 GET http://127.0.0.1:6262/ 返回 200
-    7) 清理 %TEMP% 解压目录；幂等；任何一步失败打印中文错误并以非 0 退出
+    6) 可选服务/计划任务（-SkipService / -SkipTasks；计划任务显式 -WorkDir <InstallDir>\repo
+       -TaskPrefix <TaskPrefix>），等 GET http://127.0.0.1:6262/ 返回 200
+    7) 只清理 %TEMP% 的下载 zip/临时解压目录，保留 <InstallDir>\repo；幂等；任何一步失败打印中文错误并以非 0 退出
 
   密钥只写入 .env / 进程内使用，任何日志都不打印密钥值。
 
@@ -45,6 +48,13 @@
 
 .PARAMETER EnvFile
   .env 路径。默认 %ProgramData%\super-agent\.env。
+
+.PARAMETER WorkspaceDir
+  007 工作区目录。默认 C:\007-Workspace。透传给 install-windows.ps1 建目录并写入
+  .env 的 WORKSPACE_DIR（已有 WORKSPACE_DIR 不覆盖；WORKSPACE_STRICT 缺省补 1）。
+
+.PARAMETER TaskPrefix
+  计划任务名前缀。默认 sa007（临时隔离测试可用 t10 等，卸载时用同一前缀）。
 
 .PARAMETER Tools
   all | core（默认 all）。透传给 install-007.ps1。
@@ -107,6 +117,8 @@ param(
   [string]$ToolsDir = 'C:\tools',
   [string]$DataDir = '',
   [string]$EnvFile = '',
+  [string]$WorkspaceDir = 'C:\007-Workspace',
+  [string]$TaskPrefix = 'sa007',
   [ValidateSet('all', 'core')]
   [string]$Tools = 'all',
   [switch]$SkipOllama,
@@ -214,6 +226,15 @@ function Expand-ZipCompat {
   if (-not (Test-Path -LiteralPath $tar)) { throw 'ZipFile 解压失败，且系统无 tar.exe 可回退' }
   & $tar -xf $Zip -C $Dest
   if ($LASTEXITCODE -ne 0) { throw "tar.exe 解压失败（exit=$LASTEXITCODE）" }
+}
+
+# 把 Source 目录下的全部内容（含隐藏/点开头文件）复制到 Dest。
+function Copy-DirContents {
+  param([string]$Source, [string]$Dest)
+  if (-not (Test-Path -LiteralPath $Dest)) { New-Item -ItemType Directory -Path $Dest -Force | Out-Null }
+  foreach ($item in @(Get-ChildItem -LiteralPath $Source -Force)) {
+    Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $Dest $item.Name) -Recurse -Force
+  }
 }
 
 function Find-PackageRoot {
@@ -325,6 +346,7 @@ Write-Host (" Repo={0}  Tools={1}  Admin={2}  Interactive={3}  DryRun={4}" -f $R
 Write-Host (" InstallDir={0}" -f $InstallDir)
 Write-Host (" ToolsDir={0}  DataDir={1}" -f $ToolsDir, $DataDir)
 Write-Host (" EnvFile={0}" -f $EnvFile)
+Write-Host (" WorkspaceDir={0}  RepoDir={1}  TaskPrefix={2}" -f $WorkspaceDir, (Join-Path $InstallDir 'repo'), $TaskPrefix)
 Write-Host (" PlaywrightDir={0}  OllamaDir={1}  OllamaModelsDir={2}" -f $PlaywrightDir, $OllamaDir, $OllamaModelsDir)
 Write-Host '============================================================'
 
@@ -378,9 +400,10 @@ try {
     if ($zipFile) { $needLocal = $true }
     if (-not $needLocal) {
       Write-Step 'DryRun 计划（未下载、未写任何文件）：'
-      Write-Host "  将调用 install-windows.ps1 -InstallDir $InstallDir -ToolsDir $ToolsDir -DataDir $DataDir -EnvFile $EnvFile -Tools $Tools -SkipOllama"
+      Write-Host "  将调用 install-windows.ps1 -InstallDir $InstallDir -ToolsDir $ToolsDir -DataDir $DataDir -EnvFile $EnvFile -WorkspaceDir $WorkspaceDir -Tools $Tools -SkipOllama"
       Write-Host ("  将写入 DEEPSEEK_API_KEY（占位 sk-placeholder-set-in-webui / 参数 / 环境变量 / 交互输入）→ {0}" -f $EnvFile)
-      Write-Host ("  Ollama: {0}；服务: {1}；计划任务: {2}" -f (-not $SkipOllama), (-not $SkipService), (-not $SkipTasks))
+      Write-Host ("  Ollama: {0}；服务: {1}；计划任务: {2}（前缀 {3}）" -f (-not $SkipOllama), (-not $SkipService), (-not $SkipTasks), $TaskPrefix)
+      Write-Host ("  持久仓库目录: {0}\repo（真实安装时保留）" -f $InstallDir)
       Write-Host "  就绪探测: $webUrl"
       Write-Ok 'DryRun 完成（未下载安装包：给 -ReleaseZipPath 可做完整离线预演）'
       exit 0
@@ -406,11 +429,33 @@ try {
   }
 
   $zipBytes = (Get-Item -LiteralPath $zipFile).Length
-  Write-Step ("解压安装包（{0:N1} MB）→ {1}" -f ($zipBytes / 1MB), $extractDir)
+  Write-Step ("解压安装包（{0:N1} MB）→ 暂存目录 {1}" -f ($zipBytes / 1MB), $extractDir)
   Expand-ZipCompat -Zip $zipFile -Dest $extractDir
 
-  $pkgRoot = Find-PackageRoot -Dir $extractDir
-  if (-not $pkgRoot) { throw "安装包结构不对：找不到 install\install-007.ps1（zip=$zipFile）" }
+  $stagedRoot = Find-PackageRoot -Dir $extractDir
+  if (-not $stagedRoot) { throw "安装包结构不对：找不到 install\install-007.ps1（zip=$zipFile）" }
+
+  # 持久仓库目录：<InstallDir>\repo（默认 C:\sa007\repo）。Release 一行式安装不能再把
+  # 仓库放 %TEMP%（安装完被删 → 计划任务 cd /d 与 registry 探针全部找不到文件）。
+  # 暂存解压成功后再覆盖部署；幂等重装 = 清空 repo 后用新包内容覆盖（不碰 DataDir）。
+  $repoDir = Join-Path $InstallDir 'repo'
+  if ($DryRun) {
+    $pkgRoot = $stagedRoot
+    Write-Step ("DryRun：真实安装会把仓库内容持久化到 {0}（保留；只清理 %TEMP% 暂存）" -f $repoDir)
+  } else {
+    Write-Step ("部署持久仓库目录：{0}（保留，计划任务/探针/后续升级引用）" -f $repoDir)
+    if (-not (Test-Path -LiteralPath $InstallDir)) { New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null }
+    if (Test-Path -LiteralPath $repoDir) {
+      Remove-Item -LiteralPath $repoDir -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $repoDir -Force | Out-Null
+    Copy-DirContents -Source $stagedRoot -Dest $repoDir
+    if (-not (Test-Path -LiteralPath (Join-Path $repoDir 'install\install-007.ps1'))) {
+      throw "持久仓库部署失败：$repoDir 下找不到 install\install-007.ps1"
+    }
+    $pkgRoot = $repoDir
+  }
+
   $installWindows = Join-Path $pkgRoot 'install-windows.ps1'
   if (-not (Test-Path -LiteralPath $installWindows)) { $installWindows = Join-Path $pkgRoot 'install\install-007.ps1' }
   if (-not (Test-Path -LiteralPath $installWindows)) { throw "安装包结构不对：找不到 install-windows.ps1 / install\install-007.ps1" }
@@ -427,6 +472,7 @@ try {
     '-ToolsDir', $ToolsDir,
     '-DataDir', $DataDir,
     '-EnvFile', $EnvFile,
+    '-WorkspaceDir', $WorkspaceDir,
     '-PlaywrightDir', $PlaywrightDir,
     '-Tools', $Tools,
     '-SkipOllama'
@@ -524,7 +570,9 @@ try {
   if (-not $SkipTasks) {
     $taskScript = Join-Path $pkgRoot 'install\install-tasks.ps1'
     if (-not (Test-Path -LiteralPath $taskScript)) { throw "找不到 $taskScript" }
-    $taskArgs = @('-InstallDir', $InstallDir, '-DataDir', $DataDir, '-EnvFile', $EnvFile)
+    # -WorkDir 显式指向持久 repo（wrapper 的 cd /d 与 registry 仓库脚本都靠它）；
+    # -TaskPrefix 透传，隔离测试可用临时前缀（如 t10）并在测完后用同前缀卸载。
+    $taskArgs = @('-InstallDir', $InstallDir, '-DataDir', $DataDir, '-EnvFile', $EnvFile, '-WorkDir', $repoDir, '-TaskPrefix', $TaskPrefix)
     $rc = Invoke-ChildScript -ScriptPath $taskScript -Arguments $taskArgs
     if ($rc -ne 0) { throw "计划任务注册失败：install-tasks.ps1 退出码 $rc（需管理员；可加 -SkipTasks 跳过）" }
   } else {
@@ -556,6 +604,8 @@ try {
   Write-Host ' 007 安装完成'
   Write-Host ("  WebUI    : {0}" -f $webUrl)
   Write-Host ("  安装目录 : {0}" -f $InstallDir)
+  Write-Host ("  仓库目录 : {0}（持久保留）" -f $repoDir)
+  Write-Host ("  工作区   : {0}" -f $WorkspaceDir)
   Write-Host ("  数据目录 : {0}" -f $DataDir)
   Write-Host ("  配置文件 : {0}" -f $EnvFile)
   Write-Host '  下一步   : 打开 WebUI → 设置里填入/更换 DEEPSEEK_API_KEY → 保存并重启服务。'

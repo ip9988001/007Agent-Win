@@ -36,7 +36,9 @@
 .PARAMETER DataDir           数据目录，默认 %ProgramData%\super-agent\data。
 .PARAMETER EnvFile           .env 路径，默认 %ProgramData%\super-agent\.env。
 .PARAMETER WrapperDir        cmd 包装脚本目录，默认 <InstallDir>\wrappers。
-.PARAMETER WorkDir           包装脚本 cd /d 的工作目录，默认仓库根目录（本脚本上一级）。
+.PARAMETER WorkDir           包装脚本 cd /d 的工作目录，默认仓库根目录（本脚本上一级，源码安装）。
+                              Release 一行式安装（install.ps1）显式传 -WorkDir <InstallDir>\repo
+                              （持久仓库目录；不能指向 %TEMP% 临时解压目录，否则装完即失效）。
 .PARAMETER RunAs             schtasks /RU，默认 SYSTEM。
 .PARAMETER BackupTime        sa007-backup 时间 HH:MM，默认 03:30。
 .PARAMETER RefineTime        sa007-refine 时间 HH:MM，默认 04:00。
