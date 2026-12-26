@@ -163,42 +163,83 @@ if ($Uninstall) {
 }
 
 # ---------- 生成任务计划（Go：super-agent.exe task-plan） ----------
+# -DryRun 只做预览，不要求 exe 已存在：全新机器首次跑 -DryRun 看计划时，按传入
+# 参数与默认路径合成任务清单（与 internal/schedule.Plan 的任务同名、同触发器、
+# 同 schtasks 参数形状）；真正创建任务仍必须由 exe 的 task-plan 生成完整定义。
+$tasks = @()
 if (-not (Test-Path $ExePath)) {
-  Write-Host ("[tasks RESULT] FAIL: exe 不存在：{0}" -f $ExePath)
-  exit 1
-}
-$planArgs = @(
-  'task-plan',
-  '--exe', $ExePath,
-  '--data-dir', $DataDir,
-  '--env-file', $EnvFile,
-  '--wrapper-dir', $WrapperDir,
-  '--work-dir', $WorkDir,
-  '--prefix', $TaskPrefix,
-  '--run-as', $RunAs,
-  '--backup-time', $BackupTime,
-  '--refine-time', $RefineTime,
-  '--selfevolve-time', $SelfEvolveTime,
-  '--registry-sync-time', $RegistrySyncTime,
-  '--heartbeat-minutes', "$HeartbeatMinutes"
-)
-if ($SkipRegistrySync) { $planArgs += '--skip-registry-sync' }
-$jsonLines = & $ExePath @planArgs 2>&1
-$planCode = $LASTEXITCODE
-if ($planCode -ne 0) {
-  Write-Host ("[tasks RESULT] FAIL: task-plan 失败 exit={0}：{1}" -f $planCode, (($jsonLines | Out-String).Trim()))
-  exit 2
-}
-try {
-  $plan = (($jsonLines | Out-String) | ConvertFrom-Json)
-} catch {
-  Write-Host ("[tasks RESULT] FAIL: task-plan 输出不是合法 JSON：{0}" -f $_.Exception.Message)
-  exit 2
-}
-$tasks = @($plan.tasks)
-if ($tasks.Count -eq 0) {
-  Write-Host '[tasks RESULT] FAIL: task-plan 返回 0 个任务'
-  exit 2
+  if (-not $DryRun) {
+    Write-Host ("[tasks RESULT] FAIL: exe 不存在：{0}" -f $ExePath)
+    exit 1
+  }
+  Write-Warn ("exe 不存在：{0}（DryRun 预览按当前参数与默认路径生成，不要求 exe 存在）" -f $ExePath)
+  $daily = @(
+    @('backup', $BackupTime),
+    @('refine', $RefineTime),
+    @('selfevolve', $SelfEvolveTime)
+  )
+  if (-not $SkipRegistrySync) { $daily += ,@('registry-sync', $RegistrySyncTime) }
+  foreach ($d in $daily) {
+    if ($d[1] -notmatch '^([01]\d|2[0-3]):[0-5]\d$') {
+      Write-Host ("[tasks RESULT] FAIL: {0}-time={1} 不是 HH:MM（00:00-23:59）" -f $d[0], $d[1])
+      exit 2
+    }
+  }
+  if ($HeartbeatMinutes -lt 1 -or $HeartbeatMinutes -gt 1440) {
+    Write-Host ("[tasks RESULT] FAIL: HeartbeatMinutes={0} 超出 1..1440" -f $HeartbeatMinutes)
+    exit 2
+  }
+  foreach ($d in $daily) {
+    $kind = [string]$d[0]; $at = [string]$d[1]
+    $name = "$TaskPrefix-$kind"
+    $wrapper = Join-Path $WrapperDir ($name + '.cmd')
+    $tr = $wrapper
+    if ($tr -match '\s') { $tr = '"' + $tr + '"' }
+    $sa = @('/Create', '/TN', $name, '/SC', 'DAILY', '/ST', $at, '/TR', $tr, '/RU', $RunAs, '/RL', 'HIGHEST', '/F')
+    $tasks += [pscustomobject]@{ name = $name; kind = $kind; trigger = 'DAILY'; time = $at; every_minutes = 0; wrapper = $wrapper; schtasks_args = $sa }
+  }
+  foreach ($kind in @('heartbeat', 'watchdog')) {
+    $name = "$TaskPrefix-$kind"
+    $wrapper = Join-Path $WrapperDir ($name + '.cmd')
+    $tr = $wrapper
+    if ($tr -match '\s') { $tr = '"' + $tr + '"' }
+    $sa = @('/Create', '/TN', $name, '/SC', 'MINUTE', '/MO', "$HeartbeatMinutes", '/TR', $tr, '/RU', $RunAs, '/RL', 'HIGHEST', '/F')
+    $tasks += [pscustomobject]@{ name = $name; kind = $kind; trigger = 'MINUTE'; time = ''; every_minutes = $HeartbeatMinutes; wrapper = $wrapper; schtasks_args = $sa }
+  }
+} else {
+  $planArgs = @(
+    'task-plan',
+    '--exe', $ExePath,
+    '--data-dir', $DataDir,
+    '--env-file', $EnvFile,
+    '--wrapper-dir', $WrapperDir,
+    '--work-dir', $WorkDir,
+    '--prefix', $TaskPrefix,
+    '--run-as', $RunAs,
+    '--backup-time', $BackupTime,
+    '--refine-time', $RefineTime,
+    '--selfevolve-time', $SelfEvolveTime,
+    '--registry-sync-time', $RegistrySyncTime,
+    '--heartbeat-minutes', "$HeartbeatMinutes"
+  )
+  if ($SkipRegistrySync) { $planArgs += '--skip-registry-sync' }
+  $jsonLines = & $ExePath @planArgs 2>&1
+  $planCode = $LASTEXITCODE
+  if ($planCode -ne 0) {
+    Write-Host ("[tasks RESULT] FAIL: task-plan 失败 exit={0}：{1}" -f $planCode, (($jsonLines | Out-String).Trim()))
+    exit 2
+  }
+  try {
+    $plan = (($jsonLines | Out-String) | ConvertFrom-Json)
+  } catch {
+    Write-Host ("[tasks RESULT] FAIL: task-plan 输出不是合法 JSON：{0}" -f $_.Exception.Message)
+    exit 2
+  }
+  $tasks = @($plan.tasks)
+  if ($tasks.Count -eq 0) {
+    Write-Host '[tasks RESULT] FAIL: task-plan 返回 0 个任务'
+    exit 2
+  }
 }
 
 # ---------- DryRun ----------

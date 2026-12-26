@@ -453,6 +453,13 @@ if (-not $SkipDryRun) {
       if (-not $ok) { Write-Host $r.Out; Write-Host $r.Err }
     }
 
+    # 5.4b install-tasks.ps1 -DryRun 不要求 exe 存在（全新机器首次预览也能出 6 任务计划）
+    $missingExe = Join-Path $l3Tmp 'no-such-exe\super-agent.exe'
+    $r = Run-Native $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tasksScript, '-DryRun', '-ExePath', $missingExe, '-DataDir', (Join-Path $l3Tmp 'data'), '-EnvFile', (Join-Path $l3Tmp 'l3.env'), '-WrapperDir', (Join-Path $l3Tmp 'tasks'), '-WorkDir', $l3Tmp) $Repo 120
+    $ok = ($r.Code -eq 0) -and ($r.Out -match '\[tasks RESULT\] DRYRUN') -and ($r.Out -match 'sa007-backup') -and ($r.Out -match 'sa007-refine') -and ($r.Out -match 'sa007-selfevolve') -and ($r.Out -match 'sa007-registry-sync') -and ($r.Out -match 'sa007-heartbeat') -and ($r.Out -match 'sa007-watchdog') -and ($r.Out -match '\[tasks WARN\]')
+    Add-Check 'install-tasks.ps1 -DryRun（exe 不存在也 exit 0 + 6 任务预览）' $ok (@($r.Out -split "`n") | Where-Object { $_ -match 'RESULT|WARN' } | Select-Object -First 2) -join ' | '
+    if (-not $ok) { Write-Host $r.Out; Write-Host $r.Err }
+
     # 5.5 upgrade-rollback.ps1 DryRun + SelfTest（健康失败→rollback 决策）
     $upScript = Join-Path $Repo 'install\upgrade-rollback.ps1'
     $r = Run-Native $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $upScript, '-DryRun', '-ServiceName', 'sa007-l3-dry', '-NewExe', $agentExe, '-DataDir', (Join-Path $l3Tmp 'data'), '-HealthUrl', 'http://127.0.0.1:1') $Repo 120
