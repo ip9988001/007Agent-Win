@@ -189,9 +189,63 @@ refine loop started: daily 04:00 Beijing
 
 不再需要 WSL2。Windows 原生适配按 L1（编译/执行层）→ L2（安装/工具）→ L3（服务化/计划任务/升级回滚）完成，细节见 `L2-REPORT.md`、`L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。
 
-### 从 GitHub 拉取即装（任意 Windows 10/11 64 位，全部默认 C: 标准位置）
+### 一行式安装（Release 预编译版：免 Go / 免 Git / 免 PROMPT_KEY）
 
-前置：Windows 10/11（或 Server）64 位、**管理员 PowerShell**、**Go 1.26+**（`install-windows.ps1` 在本地 `go build` 出 `super-agent.exe`；仓库不带预编译 exe，安装脚本不自动装 Go，缺 Go 请先装 https://go.dev/dl/ ，或把已编译的 `super-agent.exe` 放到仓库 `bin\` 供复制）；有 `git` 用 `git clone`，没有 `git` 就在 GitHub 页面 **Download ZIP** 解压（下面的 `git clone` 一步换成解压即可）。
+前置：Windows 10/11（或 Server）64 位、联网、管理员 PowerShell（非管理员时脚本会自己弹 UAC 提权；不能提权时加 `-NoElevate`）。不需要装 Go / Git，也不需要配置 `PROMPT_KEY`。
+
+```powershell
+# 上线后把 <owner> 换成真实 GitHub 用户名/组织名（install.ps1 里 $Repo 默认值的 OWNER 占位同步替换）
+irm https://raw.githubusercontent.com/<owner>/007Agent-Win/main/install.ps1 | iex
+```
+
+本地 / 离线安装（下载 `007Agent-Win-win64.zip` 并解压后）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ReleaseZipPath .\007Agent-Win-win64.zip
+# 或者直接在解压目录里跑（自动复用 bin\super-agent.exe，不调用 go build）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -Tools core
+```
+
+`install.ps1` 流程：UAC 自提权 → 取 Release 包（`api.github.com/repos/<Repo>/releases/latest` 里找 `007Agent-Win-win64.zip`，未命中回退 `https://github.com/<Repo>/releases/download/v1.0.0/007Agent-Win-win64.zip`；也可用 `-ReleaseZipUrl` / `-ReleaseZipPath` 指定）→ 解压到 `%TEMP%\007Agent-Win-<guid>` → 调包内 `install-windows.ps1`（组件 + 数据种子 131:131 + `.env` 模板 + 工具，自动复用预编译 `bin\super-agent.exe`）→ 写 `.env` 密钥（不打印值）→ Ollama + `qwen3-embedding:0.6b` → 注册服务 → 注册计划任务 → 等 `http://127.0.0.1:6262/` 返回 200 → 清理临时目录。
+
+密钥处理：
+
+| 键 | Release 版行为 |
+| --- | --- |
+| `PROMPT_KEY` | Release 构建时已用 `-ldflags "-X 007-super-agent/internal/prompt.builtinPromptKey=..."` **内置进 `super-agent.exe`**，安装后无需配置；仅当显式传 `-PromptKey` 或环境已有 `PROMPT_KEY` 时才写入 `.env`（环境变量优先于内置值）。`.env` 模板里这一行默认是注释。 |
+| `DEEPSEEK_API_KEY` | 优先级：`-DeepSeekApiKey` 参数 > `$env:DEEPSEEK_API_KEY` > 交互输入（交互终端且未 `-SkipKeys`）> `.env` 已有真值 > 占位 `sk-placeholder-set-in-webui`。占位值能过非 shadow 启动校验；真正调用模型前可在 WebUI「设置」里换成真 key 并重启服务。 |
+
+Bootstrap 参数（全部可覆盖，默认 C: 标准位置）：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-Repo` | `OWNER/007Agent-Win`（**上线前把 OWNER 换成真实 owner**） | GitHub 仓库 `owner/repo` |
+| `-ReleaseZipPath` / `-ReleaseZipUrl` | 空 | 本地 zip / 指定下载地址（本地测试、离线、镜像） |
+| `-InstallDir` / `-ToolsDir` | `C:\sa007` / `C:\tools` | 组件目录 / 工具根目录 |
+| `-DataDir` / `-EnvFile` | `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` | 数据目录 / 配置文件 |
+| `-Tools` | `all` | `all`（39 项）或 `core`（10 项） |
+| `-SkipOllama` | 关 | 跳过 Ollama（≈2GB 下载）与 `qwen3-embedding:0.6b` pull |
+| `-OllamaDir` / `-OllamaModelsDir` | `%LOCALAPPDATA%\Programs\Ollama` / `%ProgramData%\super-agent\ollama-models` | Ollama 目录 |
+| `-PlaywrightDir` | `%LOCALAPPDATA%\ms-playwright` | Playwright 浏览器目录 |
+| `-DeepSeekApiKey` / `-PromptKey` | 空 | 直接传密钥（不打印）；`-PromptKey` 只在要覆盖内置 key 时用 |
+| `-SkipKeys` | 关 | 不交互询问密钥（DEEPSEEK 缺省写占位 `sk-placeholder-set-in-webui`） |
+| `-SkipService` / `-SkipTasks` | 关 | 跳过服务注册 / 计划任务注册 |
+| `-NoElevate` | 关 | 不弹 UAC 自提权，以当前权限安装 |
+| `-Interactive` / `-NonInteractive` | 自动按终端判定 | 强制交互 / 非交互 |
+| `-DryRun` | 关 | 只预演（本地 zip 会解压并调用 `install-007.ps1 -DryRun`） |
+| `-Listen` | 空（沿用 `.env` 的 `LISTEN_ADDR`，默认 `127.0.0.1:6262`） | 覆盖监听地址并用于就绪探测 |
+
+Release 包 `007Agent-Win-win64.zip` 内容（顶层目录 `007Agent-Win-win64/`）：
+
+- 仓库跟踪文件快照（`git archive HEAD`，不含 `.git`）；
+- `bin/super-agent.exe`（Windows amd64 预编译，ldflags `-s -w -X 007-super-agent/internal/prompt.builtinPromptKey=$env:PROMPT_KEY` 注入内置 key）与 `bin/ctxread.exe`；
+- `RELEASE-WIN64.txt`：version / tag / commit / built_at / `builtin_prompt_key=yes|no`（不含 key）。
+
+Secret `PROMPT_KEY` 未配置时构建仍成功，但 `builtin_prompt_key=no`：此时与源码构建一样需要自己设 `PROMPT_KEY`（环境变量或 `.env`）。
+
+### 源码安装（克隆仓库 + Go 1.26+）
+
+前置：Windows 10/11（或 Server）64 位、**管理员 PowerShell**、**Go 1.26+**（源码克隆里没有预编译 exe，`install-windows.ps1` 会本地 `go build`；除非你把编译好的 exe 放到仓库 `bin\super-agent.exe` 或传 `-PrebuiltExe`，此时不调用 go build、不需要 Go）；有 `git` 用 `git clone`，没有 `git` 就在 GitHub 页面 **Download ZIP** 解压（下面的 `git clone` 一步换成解压即可）。源码构建**必须**在 `.env` 里设置 `PROMPT_KEY`（内置 key 只存在于 CI 用 Secret 构建的 Release exe 里）。
 
 ```powershell
 git clone <仓库地址> win-007
@@ -204,8 +258,10 @@ cd win-007
 #    加 -SkipOllama 可跳过 Ollama 接入与 sa007-ollama 计划任务
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -Tools core
 
-# 2. 填密钥（必做，否则服务启动即失败）：编辑 %ProgramData%\super-agent\.env
-#    PROMPT_KEY=<提示词资产解密密钥，必填>      DEEPSEEK_API_KEY=<你的 DeepSeek API Key>
+# 2. 填密钥：编辑 %ProgramData%\super-agent\.env
+#    源码构建必填 PROMPT_KEY=<提示词资产解密密钥，向管理员索取，取消模板里那一行的注释>；
+#    Release 预编译版已内置 PROMPT_KEY，无需填这一行。
+#    DEEPSEEK_API_KEY=<你的 DeepSeek API Key>（源码安装时必填，否则非 shadow 模式启动即失败）
 #    其余键（WORKER_MODEL / ADVISOR_MODEL / LISTEN_ADDR=127.0.0.1:6262 等）模板已给默认值
 notepad "$env:ProgramData\super-agent\.env"
 
@@ -245,6 +301,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 `
 
 | 脚本 | 关键参数 | 默认值（C: 标准位置） |
 | --- | --- | --- |
+| `install.ps1`（仓库根，一行式 bootstrap） | `-Repo` / `-ReleaseZipPath` / `-ReleaseZipUrl` | `OWNER/007Agent-Win`（占位待替换）/ 空 / 空 |
+| | `-InstallDir` / `-ToolsDir` / `-DataDir` / `-EnvFile` / `-PlaywrightDir` / `-OllamaDir` / `-OllamaModelsDir` | 同下表 `install-007` 的 C: 标准默认值 |
+| | `-Tools` / `-SkipOllama` / `-SkipKeys` / `-SkipService` / `-SkipTasks` / `-NoElevate` / `-Interactive` / `-NonInteractive` / `-DryRun` / `-Listen` | `all` / 各开关 / `-Listen` 空 |
+| | `-DeepSeekApiKey` / `-PromptKey` | 空（不给则按 环境变量 → 交互 → 占位 / 内置 key） |
 | `install\install-007.ps1`（根转发：`install-windows.ps1`） | `-InstallDir` | `C:\sa007` |
 | | `-DataDir` | `%ProgramData%\super-agent\data` |
 | | `-EnvFile` | `%ProgramData%\super-agent\.env` |
@@ -257,6 +317,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 `
 | | `-NpmPrefix` / `-NpmCacheDir` | `<ToolsDir>\node` / `%LOCALAPPDATA%\npm-cache` |
 | | `-PipCacheDir` | `%LOCALAPPDATA%\pip\Cache` |
 | | `-Tools` / `-SkipTools` / `-SkipOllama` / `-NoService` / `-DryRun` | `core`（10 项；`all` = 39 项） / 开关 |
+| | `-PrebuiltExe` / `-ForceBuild` | 空（有 `bin\super-agent.exe` 就自动复用）/ 关（开了才强制 `go build`） |
 | `install\install-service.ps1` | `-ServiceName` / `-ServiceAccount` / `-NoStart` / `-DryRun` / `-Uninstall` / `-ExternalScheduler` | `super-agent` / `LocalSystem` |
 | | `-InstallDir` / `-ExePath` / `-DataDir` / `-EnvFile` / `-ToolsDir` | `C:\sa007` / `<InstallDir>\bin\super-agent.exe` / `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` / `C:\tools` |
 | `install\uninstall-service.ps1` | `-ServiceName`、`-DryRun`、`-InstallDir` / `-DataDir` / `-EnvFile`（透传） | `super-agent` |

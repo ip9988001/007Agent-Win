@@ -96,3 +96,59 @@ gh api -X PATCH repos/<OWNER>/<REPO> -f default_branch=feat/windows-native
 - **清理**：两个临时 exe 已 `Stop-Process`，端口 6299 无监听；机器/用户级环境变量按安装前快照恢复（14 项，PATH 已无 `_007_fresh`）；`C:\_007_fresh` 与备份文件删除；无临时计划任务/服务残留；`X:\000777\restore-session.ps1 -Check` → `[restore RESULT] CHECK_OK`；生产 `http://127.0.0.1:6262/` → 200。
 
 **结论**：从仓库 clone → 按参数（与默认 `C:` 布局同构）安装 → `go build` 出 exe → 启动 WebUI 全链路通过。两个注意点：① 干净机器需要 Go 1.26+（README 已补前置）；② 本机复测时 python3 因既有 PythonCore 注册表被安装器跳过，干净机器无此问题。
+
+## 6. 发布流程（阶段 8：预编译 Release + 一行式安装）
+
+预编译版让终端用户**免 Go、免 Git、免 PROMPT_KEY**：CI 在 Windows runner 上用仓库 Secret `PROMPT_KEY` 作为 ldflags 注入内置兜底（`var builtinPromptKey string`），再打出 `007Agent-Win-win64.zip` 挂到 GitHub Release。运行时优先级：环境变量 `PROMPT_KEY` → 内置 `builtinPromptKey` → 都没有则启动报错（源码构建的原行为不变）。
+
+### 6.1 一次性准备：配置仓库 Secret `PROMPT_KEY`
+
+值 = `scripts/seal-prompts` 封存 `internal/prompt/assets_gen.go` 时用的那把 `PROMPT_KEY`（与本机 `super-agent.env` 里的相同；换了 key 必须重封资产、更新 Secret、重新发 tag，否则旧 exe 解不开新密文）。
+
+```powershell
+# 方式 A：gh CLI（交互粘贴，别写进命令行历史/脚本）
+gh secret set PROMPT_KEY --repo <OWNER>/007Agent-Win
+# 方式 B：GitHub 网页 → Settings → Secrets and variables → Actions → New repository secret
+#    Name: PROMPT_KEY     Secret: <PROMPT_KEY 真值>
+```
+
+Secret 只被 workflow 以环境变量 `$env:PROMPT_KEY` 传给 `go build -ldflags "-s -w -X 007-super-agent/internal/prompt.builtinPromptKey=$env:PROMPT_KEY"`；日志不 echo 值，`RELEASE-WIN64.txt` 只写 `builtin_prompt_key=yes|no`。**注意**：`-X` 注入的值会以明文字符串出现在 exe 里（Go ldflags 的已知妥协），所以 Release 资产只应发到可信的私有/受控仓库；公开分发前请评估。
+
+### 6.2 发布步骤
+
+1. **配置 Secret**：见 6.1（缺 Secret 也能构建成功，但 `builtin_prompt_key=no`，workflow 会打 warning）。
+2. **推 `main`**：把 `feat/windows-native` 合并进 `main` 并推送（见 §3），确认 `.github/workflows/ci.yml` 与 `release.yml` 都已在 `main` 上。
+3. **打 tag 触发发布**：
+
+   ```powershell
+   git checkout main
+   git pull --ff-only
+   git tag -a v1.0.0 -m "007Agent-Win v1.0.0"
+   git push origin v1.0.0
+   ```
+
+   `release.yml` 在 `windows-latest` 上：checkout → setup-go（`go-version-file: go.mod`）→ `go build -ldflags ... -o dist/super-agent.exe ./cmd/super-agent`（+ `ctxread.exe`）→ 组装 `007Agent-Win-win64/`（`git archive HEAD` 工作树 + `bin/super-agent.exe` + `bin/ctxread.exe` + `RELEASE-WIN64.txt`）→ `Compress-Archive` 出 `dist/007Agent-Win-win64.zip` → `softprops/action-gh-release@v2` 建 Release（`generate_release_notes: true`，`permissions: contents: write`）。
+   演练流水线可用 `workflow_dispatch`（手动触发）：产物挂到 `v0.0.0-dev-build<N>` 的 prerelease。
+4. **替换 `install.ps1` 里的 `OWNER` 占位**：仓库根 `install.ps1` 的 `param([string]$Repo = 'OWNER/007Agent-Win')` 改为 `<owner>/007Agent-Win`（`<owner>` 与仓库实际 owner 一致），提交推送。
+
+   ```powershell
+   # 例：把 OWNER 换成 acme，仓库为 acme/007Agent-Win
+   (Get-Content .\install.ps1 -Raw -Encoding UTF8).Replace("'OWNER/007Agent-Win'", "'acme/007Agent-Win'") |
+     Set-Content .\install.ps1 -Encoding UTF8 -NoNewline
+   # 注意：install.ps1 必须保持 UTF-8 with BOM（PS 5.1 读无 BOM 中文脚本会乱码）
+   git commit -am "chore(install): point bootstrap to real repo owner"
+   git push origin main
+   ```
+5. **验收一行式命令**（干净 Windows 10/11 64 位，管理员 PowerShell，无需 Go/Git/PROMPT_KEY）：
+
+   ```powershell
+   irm https://raw.githubusercontent.com/<owner>/007Agent-Win/main/install.ps1 | iex
+   ```
+
+   验收点：Release 页有 `007Agent-Win-win64.zip`；zip 里 `RELEASE-WIN64.txt` 的 `builtin_prompt_key=yes`；安装日志里 `super-agent.exe prebuilt ...（未调用 go build）`；`.env` 写入 `DEEPSEEK_API_KEY=sk-placeholder-set-in-webui`（或交互输入的真 key）且**没有** `PROMPT_KEY=` 行；服务起来后 `GET http://127.0.0.1:6262/` 返回 200；`%ProgramData%\super-agent\data\logs\super-agent.log` 有 `registry ready: 131 entries` 与 `gateway ready`。
+
+### 6.3 fork / 源码构建的差异
+
+- **fork 仓库**：要自己配 Secret `PROMPT_KEY`（或自己重新封存提示词资产得到新 key），否则打出的 Release exe 没有内置 key；`install.ps1 -Repo <你的owner>/<你的repo>` 可直接指向 fork。
+- **源码构建（`git clone` + `install-windows.ps1` / `go build`）**：不带内置 key，必须设环境变量 `PROMPT_KEY`（`.env` 或系统环境变量），与 1b 之前完全一致。
+- **源码克隆里有 `bin\super-agent.exe`**：`install-007.ps1` 默认直接复制、不调用 `go build`（改代码后要重装请加 `-ForceBuild`）；也可显式 `-PrebuiltExe <path>`。
