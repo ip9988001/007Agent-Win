@@ -5,8 +5,8 @@
 
 .DESCRIPTION
   两种用法：
-    1) 一行式（上线前把 param 里 $Repo 默认值的 OWNER 换成真实 GitHub 用户名/组织名）：
-         irm https://raw.githubusercontent.com/<owner>/007Agent-Win/main/install.ps1 | iex
+    1) 一行式：
+         irm https://raw.githubusercontent.com/ip9988001/007Agent-Win/main/install.ps1 | iex
     2) 本地运行（已拿到 install.ps1 或 Release 包）：
          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ReleaseZipPath .\007Agent-Win-win64.zip
 
@@ -25,8 +25,8 @@
   密钥只写入 .env / 进程内使用，任何日志都不打印密钥值。
 
 .PARAMETER Repo
-  GitHub 仓库 "owner/repo"。默认值 'OWNER/007Agent-Win' 里的 OWNER 是占位符，
-  上线前替换为真实 owner（或调用时用 -Repo 覆盖）。
+  GitHub 仓库 "owner/repo"。默认 'ip9988001/007Agent-Win'；
+  fork 或改用其它 owner 时可在调用时用 -Repo 覆盖。
 
 .PARAMETER ReleaseZipUrl
   直接指定 Release zip 的下载地址（跳过 GitHub API 查询）。
@@ -92,15 +92,15 @@
   可选：覆盖监听地址（如 127.0.0.1:6262），透传给 install-service.ps1 并用于就绪探测。
 
 .EXAMPLE
-  irm https://raw.githubusercontent.com/<owner>/007Agent-Win/main/install.ps1 | iex
+  irm https://raw.githubusercontent.com/ip9988001/007Agent-Win/main/install.ps1 | iex
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ReleaseZipPath .\007Agent-Win-win64.zip -Tools core -SkipOllama
 
 .NOTES
-  上线前替换 $Repo 默认值里的 OWNER；真实密钥不进仓库、不进日志。
+  默认指向 ip9988001/007Agent-Win（fork 可用 -Repo 覆盖）；真实密钥不进仓库、不进日志。
 #>
 [CmdletBinding()]
 param(
-  [string]$Repo = 'OWNER/007Agent-Win',
+  [string]$Repo = 'ip9988001/007Agent-Win',
   [string]$ReleaseZipUrl = '',
   [string]$ReleaseZipPath = '',
   [string]$InstallDir = 'C:\sa007',

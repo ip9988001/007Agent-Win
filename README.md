@@ -194,8 +194,8 @@ refine loop started: daily 04:00 Beijing
 前置：Windows 10/11（或 Server）64 位、联网、管理员 PowerShell（非管理员时脚本会自己弹 UAC 提权；不能提权时加 `-NoElevate`）。不需要装 Go / Git，也不需要配置 `PROMPT_KEY`。
 
 ```powershell
-# 上线后把 <owner> 换成真实 GitHub 用户名/组织名（install.ps1 里 $Repo 默认值的 OWNER 占位同步替换）
-irm https://raw.githubusercontent.com/<owner>/007Agent-Win/main/install.ps1 | iex
+# 如用其它 GitHub 用户名/组织名，可替换 URL 里的 owner，并在调用 install.ps1 时传 -Repo
+irm https://raw.githubusercontent.com/ip9988001/007Agent-Win/main/install.ps1 | iex
 ```
 
 本地 / 离线安装（下载 `007Agent-Win-win64.zip` 并解压后）：
@@ -219,7 +219,7 @@ Bootstrap 参数（全部可覆盖，默认 C: 标准位置）：
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-Repo` | `OWNER/007Agent-Win`（**上线前把 OWNER 换成真实 owner**） | GitHub 仓库 `owner/repo` |
+| `-Repo` | `ip9988001/007Agent-Win`（fork 可用 `-Repo` 覆盖） | GitHub 仓库 `owner/repo` |
 | `-ReleaseZipPath` / `-ReleaseZipUrl` | 空 | 本地 zip / 指定下载地址（本地测试、离线、镜像） |
 | `-InstallDir` / `-ToolsDir` | `C:\sa007` / `C:\tools` | 组件目录 / 工具根目录 |
 | `-DataDir` / `-EnvFile` | `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` | 数据目录 / 配置文件 |
@@ -301,7 +301,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 `
 
 | 脚本 | 关键参数 | 默认值（C: 标准位置） |
 | --- | --- | --- |
-| `install.ps1`（仓库根，一行式 bootstrap） | `-Repo` / `-ReleaseZipPath` / `-ReleaseZipUrl` | `OWNER/007Agent-Win`（占位待替换）/ 空 / 空 |
+| `install.ps1`（仓库根，一行式 bootstrap） | `-Repo` / `-ReleaseZipPath` / `-ReleaseZipUrl` | `ip9988001/007Agent-Win` / 空 / 空 |
 | | `-InstallDir` / `-ToolsDir` / `-DataDir` / `-EnvFile` / `-PlaywrightDir` / `-OllamaDir` / `-OllamaModelsDir` | 同下表 `install-007` 的 C: 标准默认值 |
 | | `-Tools` / `-SkipOllama` / `-SkipKeys` / `-SkipService` / `-SkipTasks` / `-NoElevate` / `-Interactive` / `-NonInteractive` / `-DryRun` / `-Listen` | `all` / 各开关 / `-Listen` 空 |
 | | `-DeepSeekApiKey` / `-PromptKey` | 空（不给则按 环境变量 → 交互 → 占位 / 内置 key） |

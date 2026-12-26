@@ -33,13 +33,13 @@
 在 GitHub 网页 **New repository** 建一个**空仓库**（不要勾选 Add README / .gitignore / LICENSE，避免首次推送冲突）；或用 CLI：
 
 ```powershell
-gh repo create <OWNER>/<REPO> --private   # 公开用 --public
+gh repo create ip9988001/007Agent-Win --public   # 如用其它 owner/repo 可替换
 ```
 
 ### 3.2 绑定 remote 并推送
 
 ```powershell
-git remote add origin https://github.com/<OWNER>/<REPO>.git
+git remote add origin https://github.com/ip9988001/007Agent-Win.git
 git push -u origin main
 git push -u origin feat/windows-native
 ```
@@ -62,7 +62,7 @@ git push -u origin feat/windows-native   # 可选：保留分支
 ```powershell
 git push -u origin feat/windows-native
 git push -u origin main
-gh api -X PATCH repos/<OWNER>/<REPO> -f default_branch=feat/windows-native
+gh api -X PATCH repos/ip9988001/007Agent-Win -f default_branch=feat/windows-native
 # 或 GitHub 网页：Settings → Branches → Default branch → feat/windows-native
 ```
 
@@ -107,7 +107,7 @@ gh api -X PATCH repos/<OWNER>/<REPO> -f default_branch=feat/windows-native
 
 ```powershell
 # 方式 A：gh CLI（交互粘贴，别写进命令行历史/脚本）
-gh secret set PROMPT_KEY --repo <OWNER>/007Agent-Win
+gh secret set PROMPT_KEY --repo ip9988001/007Agent-Win
 # 方式 B：GitHub 网页 → Settings → Secrets and variables → Actions → New repository secret
 #    Name: PROMPT_KEY     Secret: <PROMPT_KEY 真值>
 ```
@@ -129,11 +129,11 @@ Secret 只被 workflow 以环境变量 `$env:PROMPT_KEY` 传给 `go build -ldfla
 
    `release.yml` 在 `windows-latest` 上：checkout → setup-go（`go-version-file: go.mod`）→ `go build -ldflags ... -o dist/super-agent.exe ./cmd/super-agent`（+ `ctxread.exe`）→ 组装 `007Agent-Win-win64/`（`git archive HEAD` 工作树 + `bin/super-agent.exe` + `bin/ctxread.exe` + `RELEASE-WIN64.txt`）→ `Compress-Archive` 出 `dist/007Agent-Win-win64.zip` → `softprops/action-gh-release@v2` 建 Release（`generate_release_notes: true`，`permissions: contents: write`）。
    演练流水线可用 `workflow_dispatch`（手动触发）：产物挂到 `v0.0.0-dev-build<N>` 的 prerelease。
-4. **替换 `install.ps1` 里的 `OWNER` 占位**：仓库根 `install.ps1` 的 `param([string]$Repo = 'OWNER/007Agent-Win')` 改为 `<owner>/007Agent-Win`（`<owner>` 与仓库实际 owner 一致），提交推送。
+4. **确认 `install.ps1` 的 `$Repo` 默认值**：仓库根 `install.ps1` 的 `param([string]$Repo = 'ip9988001/007Agent-Win')` 已指向实际仓库；fork 或改用其它 owner 时改默认值或调用时传 `-Repo <owner>/007Agent-Win`。
 
    ```powershell
-   # 例：把 OWNER 换成 acme，仓库为 acme/007Agent-Win
-   (Get-Content .\install.ps1 -Raw -Encoding UTF8).Replace("'OWNER/007Agent-Win'", "'acme/007Agent-Win'") |
+   # 如改用其它 owner（例：acme），替换默认值并保持 UTF-8 BOM
+   (Get-Content .\install.ps1 -Raw -Encoding UTF8).Replace("'ip9988001/007Agent-Win'", "'acme/007Agent-Win'") |
      Set-Content .\install.ps1 -Encoding UTF8 -NoNewline
    # 注意：install.ps1 必须保持 UTF-8 with BOM（PS 5.1 读无 BOM 中文脚本会乱码）
    git commit -am "chore(install): point bootstrap to real repo owner"
@@ -142,7 +142,7 @@ Secret 只被 workflow 以环境变量 `$env:PROMPT_KEY` 传给 `go build -ldfla
 5. **验收一行式命令**（干净 Windows 10/11 64 位，管理员 PowerShell，无需 Go/Git/PROMPT_KEY）：
 
    ```powershell
-   irm https://raw.githubusercontent.com/<owner>/007Agent-Win/main/install.ps1 | iex
+   irm https://raw.githubusercontent.com/ip9988001/007Agent-Win/main/install.ps1 | iex
    ```
 
    验收点：Release 页有 `007Agent-Win-win64.zip`；zip 里 `RELEASE-WIN64.txt` 的 `builtin_prompt_key=yes`；安装日志里 `super-agent.exe prebuilt ...（未调用 go build）`；`.env` 写入 `DEEPSEEK_API_KEY=sk-placeholder-set-in-webui`（或交互输入的真 key）且**没有** `PROMPT_KEY=` 行；服务起来后 `GET http://127.0.0.1:6262/` 返回 200；`%ProgramData%\super-agent\data\logs\super-agent.log` 有 `registry ready: 131 entries` 与 `gateway ready`。
