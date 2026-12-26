@@ -191,7 +191,7 @@ refine loop started: daily 04:00 Beijing
 
 ### 从 GitHub 拉取即装（任意 Windows 10/11 64 位，全部默认 C: 标准位置）
 
-前置：Windows 10/11（或 Server）64 位、**管理员 PowerShell**；有 `git` 用 `git clone`，没有 `git` 就在 GitHub 页面 **Download ZIP** 解压（下面的 `git clone` 一步换成解压即可）。
+前置：Windows 10/11（或 Server）64 位、**管理员 PowerShell**、**Go 1.26+**（`install-windows.ps1` 在本地 `go build` 出 `super-agent.exe`；仓库不带预编译 exe，安装脚本不自动装 Go，缺 Go 请先装 https://go.dev/dl/ ，或把已编译的 `super-agent.exe` 放到仓库 `bin\` 供复制）；有 `git` 用 `git clone`，没有 `git` 就在 GitHub 页面 **Download ZIP** 解压（下面的 `git clone` 一步换成解压即可）。
 
 ```powershell
 git clone <仓库地址> win-007
@@ -230,7 +230,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install\upgrade-rollback.p
 powershell -NoProfile -ExecutionPolicy Bypass -File .\verify-windows.ps1
 ```
 
-- `-Tools core`（默认，**10 项**：yt-dlp、curl、gitleaks、rg、git、python3、node、npm、uv、jq）；`-Tools all`（清单全部 **39 项**）；`-SkipTools`（只装组件 / 种子 / `.env` 模板）。
+- `-Tools core`（默认，**10 项**：yt-dlp、curl、gitleaks、rg、git、python3、node、npm、uv、jq）；`-Tools all`（清单全部 **39 项**）；`-SkipTools`（只装组件 / 种子 / `.env` 模板）。只装 core 时，注册表里其余未装工具会在启动自检（`watchdog check`）里如实计为 broken，属预期；要尽量全绿用 `-Tools all`。
 - `-SkipOllama`：跳过 Ollama 嵌入模型接入（默认会调用 `install\install-ollama.ps1`，注册 `sa007-ollama` 计划任务并拉取 `qwen3-embedding:0.6b`）。
 - 想先看看会装什么、不动系统：`.\install-windows.ps1 -DryRun`（打印计划与默认路径，不写文件、不改 PATH、不下载）。
 装到别的盘（例如 D:）就覆盖参数，脚本里没有任何盘符硬编码：

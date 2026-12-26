@@ -17,7 +17,7 @@
 | 检查项 | 状态 | 说明 |
 | --- | --- | --- |
 | 跟踪文件里无 `.env` / `data/` / `memories/` / `secrets/` / `credentials/` / `*.db*` / `*.exe` / `bin/` / `.smoke-data/` / `.codegraph/` / `dl/` | ✅ | `git ls-files` 逐条核对；仅有模板 `install/super-agent.env.example`、`install/env-snapshot.example.json` |
-| 密钥扫描（工作树 + 全部历史提交） | ✅ 0 真实命中 | 仅测试夹具里的假 key：`internal/sanitize/*_test.go`、`internal/llm/prompt_dump_test.go`、`verify-windows.ps1`（`sk-verify-dummy-not-a-real-key`，历史里同样只有这一条假值） |
+| 密钥扫描（工作树 + 全部历史提交） | ✅ 0 真实命中 | 仅测试夹具里的假 key：`internal/sanitize/*_test.go`、`internal/llm/prompt_dump_test.go`、`verify-windows.ps1`（`sk-verify-…` 假值，历史里同样只有这一条假值） |
 | `.gitignore` 覆盖敏感/运行期产物 | ✅ | `.env`、`.env.*`、`data/`、`memories/`、`secrets/`、`credentials/`、`*.db*`、`*.sqlite*`、`*.pem`、`*.key`、`*.p12`、`*.pfx`、`.codegraph/`、`bin/`、`.smoke-data/`、`dl/`、`*.exe`、`install/env-snapshot.json`、`env-snapshot.json` |
 | `LICENSE` | ✅ | MIT License |
 | `README.md` Windows 快速开始 | ✅ | clone → `install-windows.ps1` → 填 `.env`（`PROMPT_KEY` / `DEEPSEEK_API_KEY`）→ `install-service.ps1` → `install-tasks.ps1` / `install-ollama.ps1` → `http://127.0.0.1:6262/`；附参数表与 `-Tools core`（10 项）/ `-Tools all`（39 项）说明 |
@@ -84,12 +84,15 @@ gh api -X PATCH repos/<OWNER>/<REPO> -f default_branch=feat/windows-native
 1. **不把种子放进公开库**：`git rm -r --cached tools tools-seed`（同时从工作树移除需另行确认），README 保持原口径；
 2. **保留种子**：更新 README 该节，并确认 `tools/` 内第三方 skill 素材/图片的许可证与来源允许再分发。
 
-## 5. 全新 clone 安装冒烟
+## 5. 全新 clone 安装冒烟（2026-12-27 实跑）
 
-（见下方「验证记录」；本轮在 `C:\_007_fresh` 临时目录实跑，全部用非默认路径与 `127.0.0.1:6299` 端口，未触碰 `C:\sa007` / 生产服务。）
+全部在 `C:\_007_fresh` 临时目录实跑：非默认路径、非默认端口 `127.0.0.1:6299`、`-SkipOllama`，未触碰 `C:\sa007` 与生产服务；测完已清理。
 
-### 验证记录
+- **克隆**：`git clone X:\000777\win-007 C:\_007_fresh\repo` → HEAD `e356066`，4643 个文件，无 `.env` / `data/` / `bin/` 等未跟踪物，耗时 7.9 s。
+- **安装（run1，宿主 PATH 已含全部工具）**：`install-windows.ps1 -InstallDir C:\_007_fresh\sa007 -ToolsDir C:\_007_fresh\tools -DataDir C:\_007_fresh\data -EnvFile C:\_007_fresh\env\sa007.env -PlaywrightDir C:\_007_fresh\ms-playwright -OllamaDir C:\_007_fresh\ollama -OllamaModelsDir C:\_007_fresh\ollama-models -SkipOllama -Tools core` → exit 0，约 45 s；`super-agent.exe` 19,746,304 字节；种子 `131:131`（复制 143 个文件）；`.env` 模板生成（`-EnvFile` 目录不存在时脚本自动建目录）；`install-report.json` 13 项 = ok 3 / present 10（工具检测到已在 PATH，未下载）。
+- **安装（run2，干净 PATH 只留 Go + 系统目录，走真实下载）**：exit 0，约 2 分钟。下载并安装 7 项：git 57.3 MB / 20.5 s（2.80 MB/s）、node 34.0 MB / 13.4 s（2.53 MB/s）、uv 14.6 MB / 6.4 s（2.29 MB/s）、yt-dlp 17.1 MB / 6.2 s（2.73 MB/s）、gitleaks 8.0 MB / 3.1 s（2.60 MB/s）、rg 1.7 MB / 1.4 s（1.21 MB/s）、jq 3.4 MB / 2.0 s（1.72 MB/s）；python3 安装包 24.2 MB / 8.7 s 下载成功但安装跳过；present 2（curl、npm）；**failed 1：python3**（`C:\_007_fresh\tools\python311` 下没有 python.exe）。原因：本机 HKCU `Software\Python\PythonCore\3.11` 已注册到 `X:\000777\tools\python311`，python.org 安装器识别到已有 3.11 后直接返回 0；真正干净的机器没有这个注册表项。安装报告如实标了 failed。
+- **启动（run1 exe）**：临时 env 由 `X:\000777\super-agent.env` 静默拷贝（只覆盖 `DATA_DIR`、`LISTEN_ADDR=127.0.0.1:6299`、`CHROME_PATH`、`OLLAMA_MODELS`、`BACKUP_ENABLED=0`、`BACKUP_REPO_DIR`，不打印值）；`SUPER_AGENT_ENV`/`SUPER_AGENT_ENV_FILE` 指向临时 env、`SUPER_AGENT_REPO_ROOT` 指向 clone；`GET /` → 200、`GET /sessions` → 200（`[]`）；日志 `registry ready: 131 entries`、`gateway ready: listening 127.0.0.1:6299`、`llm ready: model=deepseek-flash (key found, value never logged)`；`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`（宿主 PATH 有 X: 工具）。未调 `POST /wake`（避免真实模型调用）。
+- **启动（run2 exe，干净 PATH、仅临时目录工具）**：同样 `GET /` 200、`/sessions` 200；`registry ready: 131 entries`、`gateway ready: listening 127.0.0.1:6299`；`watchdog check: 105 checked, 61 ok, 44 broken, 26 skipped`（只装 core 10 项且 python3 缺失，非核心工具未装 → broken 属预期）；`registry probe: 71 checked, 27 ok, 44 failed`。
+- **清理**：两个临时 exe 已 `Stop-Process`，端口 6299 无监听；机器/用户级环境变量按安装前快照恢复（14 项，PATH 已无 `_007_fresh`）；`C:\_007_fresh` 与备份文件删除；无临时计划任务/服务残留；`X:\000777\restore-session.ps1 -Check` → `[restore RESULT] CHECK_OK`；生产 `http://127.0.0.1:6262/` → 200。
 
-- 克隆：`git clone X:\000777\win-007 C:\_007_fresh\repo`
-- 安装：`install-windows.ps1 -InstallDir C:\_007_fresh\sa007 -ToolsDir C:\_007_fresh\tools -DataDir C:\_007_fresh\data -EnvFile C:\_007_fresh\env\sa007.env -PlaywrightDir C:\_007_fresh\ms-playwright -OllamaDir C:\_007_fresh\ollama -OllamaModelsDir C:\_007_fresh\ollama-models -SkipOllama -Tools core`
-- 结果：待回填（安装耗时、`install-report.json` 汇总、种子 131:131、exe、启动后 `GET /` / `/sessions` / 日志 / watchdog 数字、清理结果）。
+**结论**：从仓库 clone → 按参数（与默认 `C:` 布局同构）安装 → `go build` 出 exe → 启动 WebUI 全链路通过。两个注意点：① 干净机器需要 Go 1.26+（README 已补前置）；② 本机复测时 python3 因既有 PythonCore 注册表被安装器跳过，干净机器无此问题。
