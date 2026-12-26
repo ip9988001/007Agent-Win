@@ -864,11 +864,17 @@ func (g *Gateway) sweepStale() {
 	}
 	for _, r := range pending {
 		g.mu.Lock()
-		_, inMem := g.pending[r.TaskID]
+		_, inPending := g.pending[r.TaskID]
+		_, inRunning := g.running[r.TaskID]
 		g.mu.Unlock()
-		if !inMem {
-			g.enqueueReplay(r)
+		// 内存里已有（待处理）或已被 take() 取走正在跑（running 表）都算在册：
+		// take() 会把行从 pending 摘走、再标 RUNNING；若这里只看 pending，
+		// 在「已 take、ledger 还没标 RUNNING」的窗口里会把同一行再 enqueue 一次，
+		// 造成同一任务被派发两遍（CI 上 TestSweepStale 出现过 calls=3）。
+		if inPending || inRunning {
+			continue
 		}
+		g.enqueueReplay(r)
 	}
 }
 
