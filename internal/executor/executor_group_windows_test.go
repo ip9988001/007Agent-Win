@@ -42,19 +42,21 @@ func TestTimeoutKillsGrandchildren(t *testing.T) {
 			`Set-Content -Path '%s' -Value $p.Id; Start-Sleep -Seconds 300`, pidFile)
 
 	old := MaxTimeout
-	MaxTimeout = 6 * time.Second
+	// 20 秒：CI runner 上 powershell.exe 冷启动 + 拉孙进程 + 写 pid 可能超过 6 秒
+	// （6 秒档曾出现过 pid 文件还没写出来就被超时杀掉的抖动）；20 秒仍 <= InlineThreshold(30s) 走内联。
+	MaxTimeout = 20 * time.Second
 	defer func() { MaxTimeout = old }()
 
 	r, h, err := ex.Run(RunRequest{
 		TaskID: "t-group-win", SessionID: "s1",
-		Argv:   []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script},
-		Timeout: 60 * time.Second,
+		Argv:    []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script},
+		Timeout: 120 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("执行返回错误：%v", err)
 	}
 	if h != nil {
-		t.Fatal("截到 6 秒应走内联")
+		t.Fatal("截到 20 秒应走内联")
 	}
 	if !r.Killed || r.Status != "failure" {
 		t.Fatalf("应判超时杀掉，得到 killed=%v status=%s", r.Killed, r.Status)

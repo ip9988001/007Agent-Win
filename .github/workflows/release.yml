@@ -69,60 +69,87 @@ jobs:
           HAS_PROMPT_KEY: ${{ secrets.PROMPT_KEY != '' && '1' || '0' }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $isTag = $env:GITHUB_REF -like 'refs/tags/*'
-          $tag = if ($isTag) { $env:GITHUB_REF.Substring(10) } else { 'dev-build' + $env:GITHUB_RUN_NUMBER }
-          $pkgName = '007Agent-Win-win64'
-          $stageRoot = Join-Path $env:RUNNER_TEMP 'release-stage'
-          $pkgDir = Join-Path $stageRoot $pkgName
-          if (Test-Path $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
-          New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
+          $PSNativeCommandUseErrorActionPreference = $false
+          function Say([string]$m) { Write-Host ("[assemble] " + $m) }
+          try {
+            $isTag = $env:GITHUB_REF -like 'refs/tags/*'
+            $tag = if ($isTag) { $env:GITHUB_REF.Substring(10) } else { 'dev-build' + $env:GITHUB_RUN_NUMBER }
+            $pkgName = '007Agent-Win-win64'
+            $stageRoot = Join-Path $env:RUNNER_TEMP 'release-stage'
+            $pkgDir = Join-Path $stageRoot $pkgName
+            $tar = Join-Path $env:WINDIR 'System32\tar.exe'
+            Say "ref=$env:GITHUB_REF tag=$tag temp=$env:RUNNER_TEMP"
+            if (Test-Path -LiteralPath $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
+            New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
 
-          # 1) 仓库工作树（git archive HEAD：只含跟踪文件，不带 .git）
-          $srcZip = Join-Path $env:RUNNER_TEMP 'src.zip'
-          git archive --format=zip --output $srcZip HEAD
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Expand-Archive -LiteralPath $srcZip -DestinationPath $pkgDir -Force
-          Remove-Item -LiteralPath $srcZip -Force
+            # 1) 仓库工作树（git archive HEAD：只含跟踪文件，不带 .git）
+            $srcZip = Join-Path $env:RUNNER_TEMP 'src.zip'
+            if (Test-Path -LiteralPath $srcZip) { Remove-Item -LiteralPath $srcZip -Force }
+            & git archive --format=zip --output $srcZip HEAD
+            $gitRc = $LASTEXITCODE
+            Say "git archive rc=$gitRc"
+            if ($gitRc -ne 0) { throw "git archive 失败 rc=$gitRc" }
+            Say ("src.zip = {0} bytes" -f (Get-Item -LiteralPath $srcZip).Length)
+            try {
+              Expand-Archive -LiteralPath $srcZip -DestinationPath $pkgDir -Force
+              Say 'extract via Expand-Archive ok'
+            } catch {
+              Say ("Expand-Archive 失败：$($_.Exception.Message)；回退 tar.exe 解压")
+              & $tar -xf $srcZip -C $pkgDir
+              if ($LASTEXITCODE -ne 0) { throw "tar 解压失败 rc=$LASTEXITCODE" }
+              Say 'extract via tar.exe ok'
+            }
+            Remove-Item -LiteralPath $srcZip -Force
+            Say ("extracted files = {0}" -f @(Get-ChildItem -LiteralPath $pkgDir -Recurse -File).Count)
 
-          # 2) 预编译 exe → bin/
-          $binDir = Join-Path $pkgDir 'bin'
-          New-Item -ItemType Directory -Path $binDir -Force | Out-Null
-          Copy-Item -LiteralPath 'dist/super-agent.exe' -Destination (Join-Path $binDir 'super-agent.exe') -Force
-          if (Test-Path -LiteralPath 'dist/ctxread.exe') {
-            Copy-Item -LiteralPath 'dist/ctxread.exe' -Destination (Join-Path $binDir 'ctxread.exe') -Force
+            # 2) 预编译 exe → bin/
+            $binDir = Join-Path $pkgDir 'bin'
+            New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+            Copy-Item -LiteralPath 'dist/super-agent.exe' -Destination (Join-Path $binDir 'super-agent.exe') -Force
+            if (Test-Path -LiteralPath 'dist/ctxread.exe') {
+              Copy-Item -LiteralPath 'dist/ctxread.exe' -Destination (Join-Path $binDir 'ctxread.exe') -Force
+            }
+            # 2') 附带 install.ps1（已在 git archive 的工作树里；这里显式兜底确保一行式脚本一定在包里）
+            Copy-Item -LiteralPath 'install.ps1' -Destination (Join-Path $pkgDir 'install.ps1') -Force
+
+            # 3) Release 标记（版本/构建时间/是否内置 key；绝不写 key 本身或其任何片段）
+            $builtin = if ($env:HAS_PROMPT_KEY -eq '1') { 'yes' } else { 'no' }
+            $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            $marker = @(
+              'product=007Agent-Win-win64'
+              "version=$tag"
+              "tag=$tag"
+              "commit=$env:GITHUB_SHA"
+              "built_at=$builtAt"
+              "builtin_prompt_key=$builtin"
+              'prebuilt_exe=bin/super-agent.exe'
+            ) -join "`n"
+            [System.IO.File]::WriteAllText((Join-Path $pkgDir 'RELEASE-WIN64.txt'), ($marker + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+
+            # 4) 打包（顶层目录 007Agent-Win-win64/，条目用正斜杠）
+            $outZip = 'dist/007Agent-Win-win64.zip'
+            if (Test-Path -LiteralPath $outZip) { Remove-Item -LiteralPath $outZip -Force }
+            Say ("tar exists={0}" -f (Test-Path -LiteralPath $tar))
+            & $tar --format zip -c -f $outZip -C $stageRoot $pkgName
+            $tarRc = $LASTEXITCODE
+            Say "tar rc=$tarRc outExists=$(Test-Path -LiteralPath $outZip)"
+            if ($tarRc -ne 0 -or -not (Test-Path -LiteralPath $outZip)) {
+              Say 'bsdtar 打包失败，回退 Compress-Archive'
+              if (Test-Path -LiteralPath $outZip) { Remove-Item -LiteralPath $outZip -Force }
+              Compress-Archive -Path $pkgDir -DestinationPath $outZip -CompressionLevel Optimal
+            }
+            $zi = Get-Item -LiteralPath $outZip
+            Say ("zip = {0} bytes" -f $zi.Length)
+            if ($zi.Length -le 1024) { throw "zip 过小：$($zi.Length) bytes" }
+            Write-Host ("打包完成：{0}（{1:N1} MB）" -f $zi.FullName, ($zi.Length / 1MB))
+            Write-Host ("顶层目录校验：{0}" -f ([bool]($zi.Length -gt 1024)))
+            $sha = (Get-FileHash -LiteralPath $outZip -Algorithm SHA256).Hash
+            Write-Host "sha256=$sha"
+          } catch {
+            Write-Host ("::error::assemble failed: " + $_.Exception.Message)
+            Write-Host $_.ScriptStackTrace
+            exit 1
           }
-          # 2') 附带 install.ps1（已在 git archive 的工作树里；这里显式兜底确保一行式脚本一定在包里）
-          Copy-Item -LiteralPath 'install.ps1' -Destination (Join-Path $pkgDir 'install.ps1') -Force
-
-          # 3) Release 标记（版本/构建时间/是否内置 key；绝不写 key 本身或其任何片段）
-          $builtin = if ($env:HAS_PROMPT_KEY -eq '1') { 'yes' } else { 'no' }
-          $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-          $marker = @(
-            'product=007Agent-Win-win64'
-            "version=$tag"
-            "tag=$tag"
-            "commit=$env:GITHUB_SHA"
-            "built_at=$builtAt"
-            "builtin_prompt_key=$builtin"
-            'prebuilt_exe=bin/super-agent.exe'
-          ) -join "`n"
-          [System.IO.File]::WriteAllText((Join-Path $pkgDir 'RELEASE-WIN64.txt'), ($marker + "`n"), (New-Object System.Text.UTF8Encoding($false)))
-
-          # 4) 打包（顶层目录 007Agent-Win-win64/，条目用正斜杠；bsdtar 比 Compress-Archive 快一个数量级）
-          $outZip = 'dist/007Agent-Win-win64.zip'
-          if (Test-Path -LiteralPath $outZip) { Remove-Item -LiteralPath $outZip -Force }
-          $tar = Join-Path $env:WINDIR 'System32\tar.exe'
-          if (Test-Path -LiteralPath $tar) {
-            & $tar -a -c -f $outZip -C $stageRoot $pkgName
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            Compress-Archive -Path $pkgDir -DestinationPath $outZip -CompressionLevel Optimal
-          }
-          $zi = Get-Item -LiteralPath $outZip
-          Write-Host ("打包完成：{0}（{1:N1} MB）" -f $zi.FullName, ($zi.Length / 1MB))
-          Write-Host ("顶层目录校验：{0}" -f ([bool]($zi.Length -gt 1024)))
-          $sha = (Get-FileHash -LiteralPath $outZip -Algorithm SHA256).Hash
-          Write-Host "sha256=$sha"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
