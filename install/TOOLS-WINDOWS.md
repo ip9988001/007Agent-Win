@@ -66,7 +66,7 @@ Windows 命令名再 `LookPath`（`/root/super-agent-007/tools/scripts/ghidra-he
 **仓库内相对 entry_point 解析**（阶段 5）：`tools/lean-ctx`、`tools/dispatch-guard`、
 `tools/scripts/*.sh|*.js`、`tools/seo-toolkit/claude-seo/scripts/claude-seo` 等相对路径不再依赖
 进程 cwd——`winenv.RepoRoot()` 按 ① 环境变量 `SUPER_AGENT_REPO_ROOT`（安装脚本写入 Machine 级）
-② 从 exe 目录向上 ≤6 级（含直接子目录扫描，覆盖 `X:\000777\sa007\bin` 与同级仓库）
+② 从 exe 目录向上 ≤6 级（含直接子目录扫描，覆盖 `<InstallDir>\bin` 与同级仓库）
 ③ 从 cwd 向上逐级 的顺序解析仓库根（含 `tools/scripts` 与 `install` 的目录），不写死盘符。
 探针（cli + service）与执行（`winenv.AdaptArgv`）共用同一 `ResolveRepoPath` / `ScriptKind` 口径；
 `Load` 的 131:131 校验未放宽。
@@ -218,7 +218,7 @@ libarchive 不支持 7z 的 LZMA 编码）。
 ③ 7 条 `service` 相对路径（`tools/scripts/*`）不再依赖服务 cwd（System32），按仓库根解析，探针与
 `winenv.AdaptArgv` 执行口径一致。
 
-**探针前后（真实服务 `X:\000777\sa007-data`，启动日志）**
+**探针前后（真实服务，数据目录 `X:\000777\sa007-data` —— 本机示例，无盘持久层布局；启动日志）**
 
 | 指标 | 阶段 5 前（2026-12-26 22:57） | 阶段 5 后（2026-12-27 00:23） |
 | --- | --- | --- |
@@ -256,19 +256,19 @@ libarchive 不支持 7z 的 LZMA 编码）。
 | cap-ops-script-inventory2 | `tools/scripts/inventory2.sh`（service） | 不变 | 同上 | 运行 exit 0，写出 `raw-full-*.txt`（`/root/...` 小节缺失） |
 | cap-ops-script-totp | `tools/scripts/totp.js`（service） | 不变 | RepoRoot 解析 → node | `require` + `current(secret, 1700000000)` → `{step: 28333333, digits: 5, code: '73932'}` |
 
-**新增环境变量（Machine 级，已写入 `X:\000777\env-snapshot.json` 与仓库 `install\env-snapshot.json`）**
+**新增环境变量（Machine 级，已写入本机快照 `X:\000777\env-snapshot.json`；该快照属本机示例、不入库，仓库只带模板 `install\env-snapshot.example.json`）**
 
 - `SUPER_AGENT_REPO_ROOT=<仓库根>`：`winenv.RepoRoot()` 的显式覆盖；未设时自动从 exe 目录 / cwd 推导。
 - `IMPECCABLE_SKILL_DIR=<仓库>\tools\skills\impeccable`：impeccable 引擎的 skill 目录（可选）。
 
-**新增/变更 shim 与安装物（均在 X: 持久层，无盘符写死在代码/registry）**
+**新增/变更 shim 与安装物（下文 X: 路径为本机示例；默认装到 `<InstallDir>` / `<ToolsDir>`，C: 标准布局即 `C:\sa007` / `C:\tools`；无盘符写死在代码/registry）**
 
-- `install\shims\lightpanda.cmd`（模板）→ `X:\000777\sa007\bin\lightpanda.cmd`；`install\windows-tools.json` 的
+- `install\shims\lightpanda.cmd`（模板）→ `<InstallDir>\bin\lightpanda.cmd`（本机是 `X:\000777\sa007\bin\lightpanda.cmd`）；`install\windows-tools.json` 的
   lightpanda 改 `method=replacement` / `adapt=replacement` / `verify=lightpanda version`，`install-007.ps1` 新增
   `replacement` 分支复制模板到 `InstallDir\bin`。
-- `X:\000777\sa007\bin\chrome-nosandbox.cmd` 与 `install-007.ps1` 生成模板：`CHROME_PATH` 指向自身时跳过（修递归）。
-- `X:\000777\tools\bin\`：`dotenv.exe` `htmldate.exe` `idna.exe` `jsonschema.exe` `trafilatura.exe` `uvicorn.exe`
-  （uv tool，venv 在 `X:\000777\tools\uv-tools\<name>`）、`xray.exe` + `geoip.dat` / `geosite.dat`、`impeccable.exe`；
-  node 全局：`markdown-it.cmd`、`tvly.cmd`（`X:\000777\tools\node\node-v22.23.4-win-x64`）。
+- `<InstallDir>\bin\chrome-nosandbox.cmd`（本机 `X:\000777\sa007\bin\chrome-nosandbox.cmd`）与 `install-007.ps1` 生成模板：`CHROME_PATH` 指向自身时跳过（修递归）；模板里的 Playwright 目录来自 `-PlaywrightDir`（默认 `%LOCALAPPDATA%\ms-playwright`）。
+- `<ToolsDir>\bin\`（本机 `X:\000777\tools\bin\`）：`dotenv.exe` `htmldate.exe` `idna.exe` `jsonschema.exe` `trafilatura.exe` `uvicorn.exe`
+  （uv tool，venv 在 `<ToolsDir>\uv-tools\<name>`，即 `-UvDir`）、`xray.exe` + `geoip.dat` / `geosite.dat`、`impeccable.exe`；
+  node 全局：`markdown-it.cmd`、`tvly.cmd`（`-NpmPrefix`，默认 `<ToolsDir>\node`；本机 `X:\000777\tools\node\node-v22.23.4-win-x64`）。
 - 注意：这 9 个自动扫描 CLI 以及 tvly / impeccable 引擎不在 39 项 `windows-tools.json` 清单里，
   39 项口径未变；新机重装后需按上表重跑 `uv tool install` / `npm -g` / 下载 xray、impeccable 二进制（本节为记录）。

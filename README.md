@@ -187,10 +187,15 @@ refine loop started: daily 04:00 Beijing
 
 ## Windows 原生部署（管理员 PowerShell）
 
-不再需要 WSL2。Windows 原生适配按 L1（编译/执行层）→ L2（安装/工具）→ L3（服务化/计划任务/升级回滚）完成，分支 `feat/windows-native`，细节见 `L2-REPORT.md`、`L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。
+不再需要 WSL2。Windows 原生适配按 L1（编译/执行层）→ L2（安装/工具）→ L3（服务化/计划任务/升级回滚）完成，细节见 `L2-REPORT.md`、`L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。
+
+### 从 GitHub 拉取即装（全部默认 C: 标准位置，不传参数即可）
 
 ```powershell
-# 1. 安装（默认 C:\sa007，数据 %ProgramData%\super-agent\data，.env %ProgramData%\super-agent\.env）
+git clone <仓库地址> win-007
+cd win-007
+
+# 1. 一键安装：组件二进制 + 数据种子(131:131) + .env 模板 + 39 工具清单(默认 -Tools core) + Ollama 接入
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -Tools core
 
 # 2. 注册 Windows 服务（LocalSystem、delayed-auto 开机自启、崩溃后 5s/60s 自动重启）
@@ -201,15 +206,59 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install\install-service.ps
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install\install-tasks.ps1
 #    改完 .env 后重启服务使调度开关生效：Restart-Service super-agent
 
-# 4. 升级（健康门失败自动回滚旧 exe；exit 0 成功 / 2 已回滚 / 1 失败）
+# 4. 打开 WebUI：http://127.0.0.1:6262/   （.env 里 LISTEN_ADDR 默认 127.0.0.1:6262）
+
+# 5. 升级（健康门失败自动回滚旧 exe；exit 0 成功 / 2 已回滚 / 1 失败）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install\upgrade-rollback.ps1 -NewExe .\bin\super-agent.exe
 
-# 5. 本地验收（编译 + 单测 + 隔离冒烟 + L3 DryRun；约 24 项全 PASS）
+# 6. 本地验收（编译 + 单测 + 隔离冒烟 + L3 DryRun；约 24 项全 PASS）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\verify-windows.ps1
 ```
 
-常用子命令（Windows 与 Linux 相同，由计划任务调用）：`super-agent svc --name <服务名>`（SCM 入口，普通 `super-agent.exe` 交互运行行为不变）、`ledger-backup`、`refine-run`、`selfevolve-run`、`watchdog-run`、`heartbeat-run`、`health-gate`、`task-plan`，以及原有的 `backup-run` / `forge-run` / `registry-sync` / `index-memory`。
+想先看看会装什么、不动系统：`.\install-windows.ps1 -DryRun`（打印计划与默认路径，不写文件、不改 PATH、不下载）。
+装到别的盘（例如 D:）就覆盖参数，脚本里没有任何盘符硬编码：
 
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 `
+  -InstallDir D:\sa007 -DataDir D:\sa007-data -ToolsDir D:\tools -EnvFile D:\sa007\super-agent.env `
+  -PlaywrightDir D:\ms-playwright -OllamaModelsDir D:\ollama-models
+```
+
+#### 路径参数与默认值（全部可覆盖）
+
+| 脚本 | 关键参数 | 默认值（C: 标准位置） |
+| --- | --- | --- |
+| `install\install-007.ps1`（根转发：`install-windows.ps1`） | `-InstallDir` | `C:\sa007` |
+| | `-DataDir` | `%ProgramData%\super-agent\data` |
+| | `-EnvFile` | `%ProgramData%\super-agent\.env` |
+| | `-ToolsDir` | `C:\tools` |
+| | `-PlaywrightDir` | `%LOCALAPPDATA%\ms-playwright` |
+| | `-OllamaDir` | `%LOCALAPPDATA%\Programs\Ollama` |
+| | `-OllamaModelsDir` | `%ProgramData%\super-agent\ollama-models` |
+| | `-OllamaTaskName` | `sa007-ollama` |
+| | `-UvDir` | `<ToolsDir>\uv-tools`（`UV_TOOL_BIN_DIR=<ToolsDir>\bin`、`UV_CACHE_DIR=<ToolsDir>\uv-cache`） |
+| | `-NpmPrefix` / `-NpmCacheDir` | `<ToolsDir>\node` / `%LOCALAPPDATA%\npm-cache` |
+| | `-PipCacheDir` | `%LOCALAPPDATA%\pip\Cache` |
+| | `-Tools` / `-SkipTools` / `-SkipOllama` / `-NoService` / `-DryRun` | `core` / 开关 |
+| `install\install-service.ps1` | `-ServiceName` / `-ServiceAccount` / `-NoStart` / `-DryRun` / `-Uninstall` / `-ExternalScheduler` | `super-agent` / `LocalSystem` |
+| | `-InstallDir` / `-ExePath` / `-DataDir` / `-EnvFile` / `-ToolsDir` | `C:\sa007` / `<InstallDir>\bin\super-agent.exe` / `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` / `C:\tools` |
+| `install\uninstall-service.ps1` | `-ServiceName`、`-DryRun`、`-InstallDir` / `-DataDir` / `-EnvFile`（透传） | `super-agent` |
+| `install\install-tasks.ps1` | `-TaskPrefix` / `-RunAs` / `-KeepInProcess` / `-SkipRegistrySync` / `-DryRun` / `-Uninstall` | `sa007` / `SYSTEM` |
+| | `-InstallDir` / `-ExePath` / `-DataDir` / `-EnvFile` | `C:\sa007` / `<InstallDir>\bin\super-agent.exe` / `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` |
+| | `-WrapperDir` / `-WorkDir` | `<InstallDir>\wrappers` / 仓库根目录 |
+| `install\install-ollama.ps1` | `-OllamaDir` / `-OllamaModelsDir` / `-WrapperDir` / `-TaskName` | `%LOCALAPPDATA%\Programs\Ollama` / `%ProgramData%\super-agent\ollama-models` / 同 `-OllamaDir` / `sa007-ollama` |
+| | `-Model` / `-OllamaUrl` / `-SkipAutostart` / `-DryRun` | `qwen3-embedding:0.6b` / `http://127.0.0.1:11434` |
+| `install\upgrade-rollback.ps1` | `-ServiceName` / `-NewExe` / `-InstallDir` / `-ExePath` / `-DataDir` / `-EnvFile` / `-RollbackRoot` | `super-agent` / （必填）/ `C:\sa007` / `<InstallDir>\bin\super-agent.exe` / `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` / `<InstallDir>\rollback` |
+| `install\save-env-snapshot.ps1` | `-OutputPath` / `-Root` / `-InstallDir` / `-ToolsDir` | `%ProgramData%\super-agent\env-snapshot.json`（`-Root` 给定则为 `<Root>\env-snapshot.json`）/ 空 = 标准 C: 布局 / `C:\sa007` / `C:\tools` |
+| `install\restore-session.ps1` | `-Root` | 空 = 标准 C: 布局；给定则各路径从它推导（无盘持久层用法） |
+| | `-RepoDir` / `-InstallDir` / `-DataDir` / `-EnvFile` / `-SnapshotPath` / `-ToolsDir` | 仓库根 / `C:\sa007` / `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` / `%ProgramData%\super-agent\env-snapshot.json` / `C:\tools` |
+| | `-OllamaDir` / `-OllamaModelsDir` / `-PlaywrightDir` / `-OllamaTaskName` | `%LOCALAPPDATA%\Programs\Ollama` / `%ProgramData%\super-agent\ollama-models` / `%LOCALAPPDATA%\ms-playwright` / `sa007-ollama` |
+| | `-WrapperDir` / `-WorkDir` / `-TaskPrefix` / `-ServiceName` / `-Check` / `-NoService` / `-NoTasks` / `-Foreground` | `<InstallDir>\wrappers` / `-RepoDir` / `sa007` / `super-agent` |
+| `verify-windows.ps1` | `-RepoDir` / `-InstallDir` / `-ToolsDir` / `-GopathDir` / `-GocacheDir` / `-Skip*` / `-FullTests` / `-KeepTemp` | 本脚本目录 / `C:\sa007` / `C:\tools` / `<ToolsDir>\gopath` / `<ToolsDir>\gocache` |
+
+- 环境变量快照：`install\save-env-snapshot.ps1` 生成（只收路径与开关，**不收任何密钥**）；仓库里只有模板 `install\env-snapshot.example.json`（`root=EXAMPLE-ONLY`，照抄不会生效），真实机器快照不入库。快照缺失时 `restore-session.ps1` 直接用内置默认值。
+- 无盘还原机（C: 每次开机还原、所有东西都在一个持久盘根下）：`powershell -File <Root>\win-007\install\restore-session.ps1 -Root <Root>`，一参数把 PATH/环境变量/Ollama/计划任务/服务全部拉起（幂等）。示例见 `RECOVERY.md`。
+- 常用子命令（Windows 与 Linux 相同，由计划任务调用）：`super-agent svc --name <服务名>`（SCM 入口，普通 `super-agent.exe` 交互运行行为不变）、`ledger-backup`、`refine-run`、`selfevolve-run`、`watchdog-run`、`heartbeat-run`、`health-gate`、`task-plan`，以及原有的 `backup-run` / `forge-run` / `registry-sync` / `index-memory`。
 - 调度开关：默认（未设置 `SUPER_AGENT_EXTERNAL_SCHEDULER`）保持进程内每日循环（Linux systemd 行为不变）；`install-tasks.ps1` 默认在 `.env` 写入 `SUPER_AGENT_EXTERNAL_SCHEDULER=1`，服务重启后进程内循环全部关闭，计划任务是唯一执行者（二者共用日期 marker，传 `-KeepInProcess` 可保留进程内循环只让任务兜底，不推荐）。
 - 卸载：`install\install-tasks.ps1 -Uninstall`、`install\uninstall-service.ps1`（不动 exe、数据、`.env`）。
 

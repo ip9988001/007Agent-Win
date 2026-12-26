@@ -54,7 +54,7 @@
     * 只支持 Windows PowerShell 5.1+（不使用 PS7 语法）。
     * 每个路径都有参数；省略时按上面 A/B 两种布局取默认值，示例见 env-snapshot.example.json。
 
-.PARAMETER Root         单根持久层根目录（无盘机布局，如 X:\000777）；省略 = 标准 C: 布局
+.PARAMETER Root         单根持久层根目录（无盘机布局，如 <Root>，例 D:\sa007-root）；省略 = 标准 C: 布局
 .PARAMETER RepoDir      源码仓库目录；默认 <Root>\win-007（单根）或本脚本所在仓库（标准）
 .PARAMETER InstallDir   组件目录；默认 C:\sa007（单根：<Root>\sa007）
 .PARAMETER DataDir      数据目录；默认 %ProgramData%\super-agent\data（单根：<Root>\sa007-data）
@@ -76,8 +76,8 @@
 .EXAMPLE
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -Check
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -Root X:\000777
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -Root X:\000777 -Check
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -Root D:\sa007-root
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -Root D:\sa007-root -Check
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -InstallDir D:\sa007 -DataDir D:\sa007-data -ToolsDir D:\tools -EnvFile D:\cfg\super-agent.env
 #>
 [CmdletBinding()]

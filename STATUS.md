@@ -198,3 +198,49 @@ Remove-Item Env:GOOS,Env:GOARCH
    - 验收：Windows 下 bash 类工具自动走 Git Bash，PowerShell 原生工具走 PS；路径与退出码正确处理，有回归测试。
 6. **新机器一条命令装完跑通核心任务**
    - 验收：全新 Windows 机器执行安装脚本后，核心任务（分诊→直出/工具执行→回执落盘）端到端跑通并留下可复现记录。
+
+---
+
+## 五、阶段 6：所有路径参数化（公开发布准备）
+
+- 目标：仓库内不再有任何盘符/机器布局硬编码；默认值全部是 Windows 标准 C: 位置，任何一台机器 `git clone` 后不传参数即可安装；当前 X: 无盘机通过参数覆盖继续可用。
+- 提交：`refactor(win): parameterize all paths with C: defaults`（脚本+清单）、`docs: windows install quickstart for public repo`（README/RECOVERY/TOOLS-WINDOWS/STATUS）。
+
+### 5.1 改了什么
+
+| 文件 | 变更 |
+| --- | --- |
+| `install/install-007.ps1`（根转发 `install-windows.ps1`） | 新增 `-PlaywrightDir -OllamaDir -OllamaModelsDir -OllamaTaskName -UvDir -PipCacheDir -NpmPrefix -NpmCacheDir`；保留 `-InstallDir(C:\sa007) -DataDir(%ProgramData%\super-agent\data) -EnvFile(%ProgramData%\super-agent\.env) -ToolsDir(C:\tools) -Tools -DryRun -SkipTools -SkipOllama -NoService`；**所有写入 Machine/进程环境变量的值都来自参数**（新增写 `PLAYWRIGHT_BROWSERS_PATH / UV_TOOL_DIR / UV_TOOL_BIN_DIR / UV_CACHE_DIR / PIP_CACHE_DIR / npm_config_prefix / npm_config_cache / OLLAMA_MODELS / CHROME_PATH`）；`chrome-nosandbox.cmd` 的 Playwright 目录改用 `-PlaywrightDir`；Ollama 子脚本透传 `-OllamaDir/-OllamaModelsDir/-TaskName/-WrapperDir` |
+| `install-windows.ps1` | 补齐与 install-007 同名的参数块（默认值同上），只透传显式给出的参数 |
+| `install/install-service.ps1` | 新增 `-ToolsDir(C:\tools)`，Git Bash 探测不再写死 `C:\tools\PortableGit` |
+| `install/uninstall-service.ps1` | 新增 `-InstallDir/-DataDir/-EnvFile` 透传 |
+| `install/install-tasks.ps1` | `-WrapperDir` 默认改 `<InstallDir>\wrappers`，`-WorkDir` 默认改仓库根（原 `<InstallDir>`） |
+| `install/install-ollama.ps1` | 新增 `-OllamaDir(%LOCALAPPDATA%\Programs\Ollama) -OllamaModelsDir(%ProgramData%\super-agent\ollama-models) -TaskName(sa007-ollama) -WrapperDir(=-OllamaDir)`；下载改走 IWR/.NET（去掉 `curl -o`） |
+| `install/restore-session.ps1` | 重写为通用：`-Root` 可选（省略=标准 C: 布局；给了=单根持久层，各路径从它推导）；新增 `-ToolsDir -OllamaDir -OllamaModelsDir -OllamaTaskName -OllamaHost -PlaywrightDir -WrapperDir -WorkDir -TaskPrefix`；默认值全部 C: 标准位置；快照缺失/布局不匹配 → 内置默认；兼容旧快照键 `machine_path_x/user_path_x`；脚本内无 `X:\000777` 字面量 |
+| `install/save-env-snapshot.ps1` | `-Root` 可选、`-OutputPath` 默认 `%ProgramData%\super-agent\env-snapshot.json`；schema 2（`machine_path/user_path/roots`），不再写死 X: |
+| `install/env-snapshot.json` | **从 git 移除**（机器专属快照不入库）→ 新增模板 `install/env-snapshot.example.json`（C: 布局占位，`root=EXAMPLE-ONLY`，照抄不会生效）；`.gitignore` 忽略 `env-snapshot.json` |
+| `verify-windows.ps1` | 去掉 X: 回落；新增 `-RepoDir/-InstallDir/-ToolsDir/-DataDir/-EnvFile/-GopathDir/-GocacheDir`；PATH 候选 `<ToolsDir>\go\bin`、`<ToolsDir>\PortableGit\cmd`、`<InstallDir>\bin`；GOPATH/GOCACHE 默认 `<ToolsDir>\gopath`/`<ToolsDir>\gocache`；DryRun 段把布局参数透传给 install-007 |
+| 文档 | `README.md` 新增「从 GitHub 拉取即装」快速开始 + 路径参数/默认值表；`RECOVERY.md` 顶部标注「本机示例（网吧无盘环境）」+ `-Root` 通用用法；`install/TOOLS-WINDOWS.md` X: 路径改为参数化描述并标注本机示例 |
+
+### 5.2 验证（2026-12-26/27，未重启机器、未 push、main 未动）
+
+- 仓库内 `X:\000777` 残留：**脚本/JSON/cmd = 0 处**（`install/**/*.ps1`、`install-windows.ps1`、`verify-windows.ps1`、`*.json`、`shims/*.cmd` 全扫）；文档里仅示例段落（`RECOVERY.md` / `TOOLS-WINDOWS.md` / 本节）。Go 代码 0 处。
+- X: 机器（参数覆盖）：`X:\000777\restore-session.ps1`（wrapper 把 X: 布局当参数传给正本）`-Check` → `[restore RESULT] CHECK_OK`（21 项 env / 22 项 PATH）；完整跑一次 exit 0（5.4s）、`Machine env 变更 0 项`、6 任务重建后 wrapper sha256 与重建前一致、服务仍 RUNNING（未重建）、`/` 与 `/sessions` 200、Ollama 11434 200；`X:\000777\env-snapshot.json` 用新 schema 重新生成（22 PATH / 1 User PATH / 21 env，值与原快照逐项一致）。
+- 默认 C: 布局（`C:\_007_publish_test` 里 `git clone X:\000777\win-007`，临时目录，测完已删）：
+  - `install-windows.ps1 -DryRun`（无参数）exit 0 → `InstallDir=C:\sa007  DataDir=C:\ProgramData\super-agent\data  ToolsDir=C:\tools  EnvFile=C:\ProgramData\super-agent\.env`、`PlaywrightDir=%LOCALAPPDATA%\ms-playwright`、`Ollama=%LOCALAPPDATA%\Programs\Ollama`、`OllamaModels=%ProgramData%\super-agent\ollama-models`、`UvDir=C:\tools\uv-tools`、`NpmPrefix=C:\tools\node`；`工具清单：39 项`、`种子一致（131:131）`、`[RESULT] DONE（14 项记录，0 项需关注）`；
+  - `install-service.ps1 -DryRun` exit 0（`binPath= "C:\sa007\bin\super-agent.exe" svc --name super-agent --data-dir "C:\ProgramData\super-agent\data"`）；
+  - `install-tasks.ps1 -DryRun`（无 `-ExePath`）→ 明确报 `exe 不存在：C:\sa007\bin\super-agent.exe`；带 `-ExePath`（指向已存在 exe）→ `[tasks RESULT] DRYRUN（6 个任务）`，wrapper 落 `C:\sa007\wrappers\`、`.env` 落 `C:\ProgramData\super-agent\.env`；
+  - `install-ollama.ps1 -DryRun` exit 0（`OllamaDir=%LOCALAPPDATA%\Programs\Ollama`、`OllamaModelsDir=%ProgramData%\super-agent\ollama-models`、任务 `sa007-ollama`）；
+  - `upgrade-rollback.ps1 -DryRun` exit 0（`rollback_root=C:\sa007\rollback`、`data=%ProgramData%\super-agent\data`、`health=http://127.0.0.1:6262`）；
+  - `restore-session.ps1 -Check`（无快照）exit 1 但运行正常：`未找到环境快照 C:\ProgramData\super-agent\env-snapshot.json，使用内置默认常量` → 列出 C: 布局下 18 项未装（12 个 Machine env + 3 个 PATH + 3 个 Go 变量）→ `CHECK_FAIL（缺失 18 项）`；服务/任务/Ollama/WebUI 按现网实况报 OK；
+  - `save-env-snapshot.ps1 -OutputPath <tmp>`（标准布局）exit 0：`root=(标准 C: 布局)`，`roots=C:\sa007 | C:\tools | %LOCALAPPDATA%\...`，`machine_env=21`（全为白名单，无密钥键）。
+- 回归：`go build ./...`（windows）exit 0、`GOOS=linux go build ./...` exit 0、`go vet ./...` exit 0、`go test ./... -count=1` **23 包 ok / 0 FAIL**、`verify-windows.ps1 -InstallDir X:\000777\sa007 -ToolsDir X:\000777\tools -DataDir X:\000777\sa007-data -EnvFile X:\000777\super-agent.env` → **24 PASS / 0 FAIL**、`install-007.ps1 -DryRun -Tools all`（X: 参数）→ 39 项 / 131:131 / `DONE（43 项记录，0 项需关注）`。
+- 注意事项：所有 `.ps1` 必须保持 **UTF-8 with BOM**（PS 5.1 读无 BOM 的中文脚本会乱码并解析失败）；本轮编辑后已逐个复查 BOM 与 AST 解析（10 个脚本全 OK）。
+
+### 5.3 遗留 / 风险
+
+- 快照 schema 由 1 → 2（`machine_path_x/user_path_x` → `machine_path/user_path`，多 `roots` 字段）；`restore-session.ps1` 同时认两套键，旧快照不会坏，但建议用新 `save-env-snapshot.ps1` 重新生成。
+- `install-tasks.ps1` 的 `-ExePath` 默认仍是 `<InstallDir>\bin\super-agent.exe`：未安装过组件的机器直接 `-DryRun` 会报 exe 不存在（DryRun 分支在检查之后），这是有意保留的前置校验。
+- 默认 C: 布局的 `-DryRun` 是在本机（已装 X: 布局）上跑的：`restore-session -Check` 里的服务/任务/Ollama 判定读的是本机现网状态，所以显示 OK；env/PATH 的 18 项 MISSING 才是标准 C: 机器“尚未安装”的真实预期。
+- 未在干净的标准 C: 机器上做过真实安装（只用 `-DryRun` 验证默认布局），真机首次安装与重启自启仍待确认。
+- 文档里 `RECOVERY.md` / `install/TOOLS-WINDOWS.md` 仍保留 X: 路径（已标注本机示例）。

@@ -1,4 +1,16 @@
-# 新机器恢复记录（X:\000777 · 网吧无盘 Win10）
+# 新机器恢复记录（`X:\000777` · 网吧无盘 Win10）— 本机示例
+
+> **说明（阶段 6 起）**：本文是「这台无盘机」的现场记录，属于**本机示例（网吧无盘环境）**：
+> 所有 `X:\000777\...` 路径都是这台机器的持久盘布局，不是脚本要求。
+> 仓库里的脚本默认全部走 **C: 标准布局**，任何路径都能用参数覆盖：
+>
+> - 普通 Windows 机器：`git clone` 后 `install-windows.ps1` → `install-service.ps1` → `install-tasks.ps1` → 打开 `http://127.0.0.1:6262/`（详见 README「Windows 原生部署」）。
+> - 无盘/持久盘机器：把整棵布局挂在某个根下（本机是 `X:\000777`），然后
+>   `powershell -NoProfile -ExecutionPolicy Bypass -File <Root>\win-007\install\restore-session.ps1 -Root <Root>`，
+>   `-Root` 一参数即推导 `RepoDir/InstallDir/DataDir/EnvFile/SnapshotPath/ToolsDir/OllamaDir/OllamaModelsDir/WrapperDir/WorkDir`；
+>   也可逐项显式传 `-InstallDir -DataDir -EnvFile -ToolsDir ...`。
+>
+> 下文的 `X:\000777` 都是该示例的真实取值。
 
 > 2026-12-26 · 分支 `feat/windows-native`（未 push）· 阶段 4 收尾
 >
@@ -8,7 +20,7 @@
 > - 本文件所在提交：docs: new-machine recovery record (X:\000777)
 > - 基线：`acf6459`（阶段 3 收尾，Ollama + 语义召回已验证）
 
-## 1. 环境事实
+## 1. 环境事实（本机示例）
 
 - 新机：Windows 10 专业版，管理员；**C: 由网维大师无盘还原**——每次重启后 Machine/User PATH、Machine 环境变量、Windows 服务、计划任务全部丢失；持久层只在 **X:**。
 - 所有持久化内容集中在 `X:\000777`；仓库在 `X:\000777\win-007`（分支 `feat/windows-native`，未 push，main 未动）。
@@ -55,7 +67,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps
 
 ### restore-session.ps1 做了什么
 
-1. **快照与环境**：读 `X:\000777\env-snapshot.json`（缺失时回退 `install\env-snapshot.json`，再缺失用内置默认）：
+1. **快照与环境**：读 `X:\000777\env-snapshot.json`（缺失时回退「仓库同目录 `install\env-snapshot.json`（若用户本地生成过）」，再缺失用内置默认；仓库只带模板 `install\env-snapshot.example.json`，不含任何机器快照）：
    - Machine PATH 补回 22 条 X: 条目（含 `X:\000777\tools\go\bin`、`X:\000777\sa007\bin`、Python/Node/JDK/Ghidra/rg/ffmpeg/…/Ollama）；User PATH 补回 `X:\000777\Ollama`；当前进程同步前置生效。
    - Machine 环境变量 19 项：`SUPER_AGENT_ENV`、`PYTHONUTF8=1`、`PLAYWRIGHT_BROWSERS_PATH`、`UV_TOOL_DIR/UV_TOOL_BIN_DIR/UV_CACHE_DIR`、`PIP_CACHE_DIR`、`npm_config_prefix/npm_config_cache`、`OLLAMA_MODELS/OLLAMA_HOST`、`JAVA_HOME`、`GHIDRA_INSTALL_DIR`、`CHROME_PATH`、`GOPATH/GOMODCACHE/GOCACHE/GOPROXY/GOFLAGS`。
    - 快照生成器 `install\save-env-snapshot.ps1`：导出 Machine/User PATH 中 `X:\000777` 条目 + 白名单/值含 X: 的非密钥变量；**变量名含 key/token/password/passwd/secret/credential 的一律不写入**（当前快照中此类键 = 0）。
@@ -68,7 +80,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps
 ### 无盘还原后的首次启动说明
 
 - 还原后 C: 上服务/任务/环境都没了 → 跑上面那一条即可重建（首次约 29s，幂等重跑约 5s）。
-- 若希望从无到有重建环境快照：`powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\win-007\install\save-env-snapshot.ps1`（默认写 `X:\000777\env-snapshot.json`；不传密钥）。仓库里的 `install\env-snapshot.json` 是本次恢复后的快照副本，供快照丢失时回退。
+- 若希望从无到有重建环境快照：`powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\win-007\install\save-env-snapshot.ps1 -Root X:\000777`（`-Root` 给定 → 默认写 `<Root>\env-snapshot.json`；不传密钥；不给 `-Root` 则按标准 C: 布局导出到 `%ProgramData%\super-agent\env-snapshot.json`）。仓库里只保留模板 `install\env-snapshot.example.json`（阶段 6 起不再跟踪机器专属快照），快照丢失时 restore 用内置默认。
 
 ## 4. 本轮实跑验收（2026-12-26）
 

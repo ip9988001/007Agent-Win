@@ -8,7 +8,7 @@
     * 普通 Windows 机器（默认 C: 布局）：把安装链路写过的 PATH / 环境变量存成一份快照，
       以后重装/迁移时 restore-session.ps1 可照着恢复；
     * 无盘还原机（C: 每次开机还原）：把持久盘上的安装状态存成快照，开机由
-      restore-session.ps1 读回（持久盘根用 -Root 指定，例如 -Root X:\000777）。
+      restore-session.ps1 读回（持久盘根用 -Root 指定，例如 -Root D:\sa007-root）。
 
   写入内容（schema 2）：
     schema         快照格式版本（2）
@@ -27,7 +27,7 @@
 
 .PARAMETER OutputPath  输出 JSON；默认：<Root>\env-snapshot.json（给了 -Root），
                        否则 %ProgramData%\super-agent\env-snapshot.json
-.PARAMETER Root        单根持久层根目录（无盘机布局，如 X:\000777）；省略 = 标准 C: 布局
+.PARAMETER Root        单根持久层根目录（无盘机布局，如 D:\sa007-root）；省略 = 标准 C: 布局
 .PARAMETER InstallDir  组件目录（标准布局下的采集前缀），默认 C:\sa007
 .PARAMETER ToolsDir    工具根目录（标准布局下的采集前缀），默认 C:\tools
 .PARAMETER OllamaDir   Ollama 目录（标准布局下的采集前缀），默认 %LOCALAPPDATA%\Programs\Ollama
@@ -36,7 +36,7 @@
 
 .EXAMPLE
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\save-env-snapshot.ps1
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\save-env-snapshot.ps1 -Root X:\000777
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\save-env-snapshot.ps1 -Root D:\sa007-root
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\save-env-snapshot.ps1 -OutputPath D:\snap\env-snapshot.json -InstallDir D:\sa007 -ToolsDir D:\tools
 #>
 [CmdletBinding()]
