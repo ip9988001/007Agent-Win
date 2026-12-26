@@ -172,13 +172,31 @@ function ConvertTo-ArgumentString {
   return ($out -join ' ')
 }
 
-# 子脚本统一用独立的 Windows PowerShell 5.1 进程 + -ExecutionPolicy Bypass 调用，
-# 既不受当前进程执行策略影响，也能拿到可靠的退出码。
+# 把单个参数转成原生命令行片段（带空格/引号的值加双引号；Windows 命令行反斜杠转义规则）。
+function ConvertTo-NativeArg {
+  param([string]$Arg)
+  if ($null -eq $Arg -or $Arg -eq '') { return '""' }
+  if ($Arg -notmatch '[\s"]') { return $Arg }
+  $s = [regex]::Replace($Arg, '(\\*)"', '$1$1\"')
+  $s = [regex]::Replace($s, '(\\+)$', '$1$1')
+  return '"' + $s + '"'
+}
+
+# 子脚本统一用独立的 Windows PowerShell 5.1 进程 + -ExecutionPolicy Bypass 调用：
+# 既不受当前进程执行策略影响，也能拿到可靠的退出码。子进程直接继承控制台
+# （不重定向 stdout），输出边跑边显示，也不会混进本函数的返回值。
 function Invoke-ChildScript {
   param([string]$ScriptPath, [string[]]$Arguments = @())
-  $all = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $Arguments
-  & $script:PsExe @all
-  return [int]$LASTEXITCODE
+  $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $Arguments
+  $argLine = (@($argv | ForEach-Object { ConvertTo-NativeArg $_ })) -join ' '
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $script:PsExe
+  $psi.Arguments = $argLine
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $false
+  $p = [System.Diagnostics.Process]::Start($psi)
+  $p.WaitForExit()
+  return [int]$p.ExitCode
 }
 
 # 快速解压：优先 .NET ZipFile（与 install-007.ps1 同款），失败回退系统 tar.exe(bsdtar)。
