@@ -530,3 +530,18 @@ Remove-Item Env:GOOS,Env:GOARCH
 - Linux 实机一键安装命令未在原生 Linux 逐条验证（README 已如实标注）。
 - 上传过程中 `gh release create <中文路径>` 产生的被清洗资产（`-1.zip ~ -4.zip`）与 4 个探测资产（`probe-.-.zip` / `probe.zip` / `probe_9.zip` / `-5.zip`）已从 `tools-sysinternals-v1.0.0` 删除并重传；未动任何既有 Release/资产。
 - `X:\000777\dl\tools-packages\` 内 `probe.bin`、`*.title.txt` 等为过程中间物，可清理（zip 与 manifest 建议保留）。
+
+### 12.7 上线验收（实测）
+
+| 验收项 | 结果 |
+| --- | --- |
+| `gh release list --repo ip9988001/007Agent-Win` | 看到 6 个 tools-* Release（逆向/修改/游戏/编译/运环/系统，非 draft/非 prerelease，均无 Latest 标记）+ `v1.0.0`、`v1.0.1`、`v1.0.2`（`Latest`）。 |
+| 资产数 | `tools-re-v1.0.0` 11 / `tools-ce-v1.0.0` 3 / `tools-game-v1.0.0` 9 / `tools-build-v1.0.0` 5 / `tools-runtime-v1.0.0` 4 / `tools-sysinternals-v1.0.0` 4，合计 **36**。 |
+| 全量资产核对（`verify.py`，日志 `X:\000777\dl\tools-packages\verify\run.log`） | 每个资产的 `name`（ASCII）、`label`（中文原名）、`size`、`digest` 与 `manifest.json` 逐项一致；`ALL_ASSETS_OK=True`。 |
+| 下载抽检 1（`re-tools-10.zip`，label `逆向工具-10.zip`） | `gh release download` 下载 621,490 B，外层 sha256 `559349ed240a91fea9433bb6812b7fc2631912ad9d276e45e818de35301d30f8` = manifest；zip 条目仅 `innounp-2.zip`，`compress_type=ZIP_STORED`，内层 sha256 `078ddb005aa17e669f0b5545980bff92200f7401418174172dca0d75f9e5d8f0` = 源文件 `innounp-2.zip`。 |
+| 下载抽检 2（`sysinternals-tools-3.zip`，label `系统工具-3.zip`） | 下载 743,878 B，外层 sha256 `1805509cb59e4a56092e3a170c1aaf1b2ddaff04799643cf2bc568656619fd7f` = manifest；zip 条目仅 `procdump64.exe`，`ZIP_STORED`，内层 sha256 `22c2a2b09ade73a342a18dab838354385f73fc98e324b9903fd61fff949c5124` = 源文件；`SPOT_ALL_OK=True`（校验脚本 `verify2.py`，日志 `verify\spot.log`）。 |
+| raw 中文路径可访问 | `curl -x http://127.0.0.1:10808`（`-o NUL`）与 IWR 实测：`https://raw.githubusercontent.com/ip9988001/007Agent-Win/main/%E6%8E%A8%E8%8D%90%E5%B7%A5%E5%85%B7/%E6%8E%A8%E8%8D%90%E5%B7%A5%E5%85%B7.md` → **200**，6,584 B，与本地 `推荐工具/推荐工具.md` 逐字节一致（36 条清单、七个小节、tag 对照表）；对照不存在路径 → 404。`.../main/README.md` → **200**，39,760 B，与本地一致，顶部为「安装部署（最快上手）」且含 `irm .../install.ps1 \\| iex`、`007Agent-Win-Setup.exe`、`deploy/deps.sh`。（`curl -o <文件>` 本机仍 exit 23，改 IWR/`-o NUL`。） |
+| v1.0.2 不受影响 | `v1.0.2` 两个资产：`007Agent-Win-Setup.exe` 61,343,178 B / `sha256:ec220cfcdb6b908e4a9ef7fa7c4164d4f54f81c7e755540ef8e00c1c84befd51`；`007Agent-Win-win64.zip` 61,044,497 B / `sha256:d41f02ab710da9f631dc332322d4131311c485f843d2bc2e7f269eea5212b665`（与阶段 9 记录一致）；`releases/latest` API → `v1.0.2`（含上面两个资产）。 |
+| tag | 6 个轻量 tag 均指向 `82529ae4f53ecf3a087fb50a32b11888f08aa6f9`（main）。 |
+| git | `git status -sb` 干净；`main` == `origin/main`；未改写已推送历史；`U:` 源目录只读未动；`X:` 生产服务/数据未动；未重启机器。 |
+
