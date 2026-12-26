@@ -37,9 +37,15 @@ func TestTimeoutKillsGrandchildren(t *testing.T) {
 	ex := newTestExecutor(l)
 
 	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	// 用 .NET ProcessStartInfo(UseShellExecute=false) 起孙进程：不依赖 ShellExecute / 桌面会话
+	// （CI runner 上 Start-Process 走 ShellExecute 时曾出现脚本没跑出 pid 文件）。
 	script := fmt.Sprintf(
-		`$p = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 300' -PassThru -WindowStyle Hidden; `+
-			`Set-Content -Path '%s' -Value $p.Id; Start-Sleep -Seconds 300`, pidFile)
+		`$psi = New-Object System.Diagnostics.ProcessStartInfo; `+
+			`$psi.FileName = 'powershell.exe'; `+
+			`$psi.Arguments = '-NoProfile -Command Start-Sleep -Seconds 300'; `+
+			`$psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; `+
+			`$p = [System.Diagnostics.Process]::Start($psi); `+
+			`[System.IO.File]::WriteAllText('%s', [string]$p.Id); Start-Sleep -Seconds 300`, pidFile)
 
 	old := MaxTimeout
 	// 20 秒：CI runner 上 powershell.exe 冷启动 + 拉孙进程 + 写 pid 可能超过 6 秒
@@ -64,7 +70,8 @@ func TestTimeoutKillsGrandchildren(t *testing.T) {
 
 	raw, rerr := os.ReadFile(pidFile)
 	if rerr != nil {
-		t.Fatalf("没拿到孙进程 pid（%v）——脚本可能没跑起来", rerr)
+		t.Fatalf("没拿到孙进程 pid（%v）——脚本可能没跑起来；killed=%v status=%s exit=%d\nstdout=%q\nstderr=%q",
+			rerr, r.Killed, r.Status, r.ExitCode, r.StdoutTail, r.ErrHead)
 	}
 	pid, cerr := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if cerr != nil || pid <= 0 {

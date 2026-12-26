@@ -560,6 +560,11 @@ func TestSweepStale(t *testing.T) {
 	gw := New(cfg, l, handler)
 	gw.Start()
 	defer gw.Stop()
+	var releaseOnce sync.Once
+	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
+	// defer 是 LIFO：这里后注册 → 先于 gw.Stop() 执行。断言失败提前返回时也要放开 handler，
+	// 否则 inflight.Wait() 会一直卡到包级 10 分钟超时（CI 上出现过）。
+	defer releaseHandler()
 	srv := httptest.NewServer(gw)
 	defer srv.Close()
 
@@ -568,7 +573,7 @@ func TestSweepStale(t *testing.T) {
 	}
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("handler never started")
 	}
 	// 把 RUNNING 行的 updated_ts 拨到 3 小时前，模拟超期。
@@ -581,7 +586,7 @@ func TestSweepStale(t *testing.T) {
 	}
 	gw.sweepStale()
 	// 重排后行回到 PENDING 且 retry_count=1，副本立即被取走执行（第二次调用）。
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for {
 		mu.Lock()
 		n := calls
@@ -599,7 +604,7 @@ func TestSweepStale(t *testing.T) {
 		t.Fatalf("pending rows after requeue = %+v, err = %v, want none", pending, err)
 	}
 	// 收尾（DONE 标记）在 handler 返回后才跑，等它落袋再断言（防竞态）。
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(20 * time.Second)
 	var done []ledger.InboxRow
 	for {
 		var err error
@@ -637,7 +642,7 @@ func TestSweepStale(t *testing.T) {
 	if requeues != 1 {
 		t.Fatalf("requeue ledger rows = %d, want 1 (rows=%+v)", requeues, rows)
 	}
-	close(release)
+	releaseHandler()
 }
 
 // backdateInboxRow 用独立连接把某行的 updated_ts 拨早 d（测试用）。
