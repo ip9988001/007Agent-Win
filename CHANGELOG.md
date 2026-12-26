@@ -2,6 +2,18 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.1] - 2026-12-27
+
+### Added
+- 阶段 10 工作区机制：`WORKSPACE_DIR`（Windows 默认 `C:\007-Workspace`，非 Windows 默认空=旧行为）、`WORKSPACE_STRICT`（默认 1：写/改/删只允许工作区 + `WORKSPACE_ALLOW` + 数据目录 `workspace`/`artifacts`）、`WORKSPACE_ALLOW`（`;` 分隔）、可选 `WORKSPACE_STRICT_READ=1`（读也受围栏）。
+- 守护进程启动时建工作区目录并 `os.Chdir`；`internal/executor` 在 `req.Dir` 为空时默认用工作区；`internal/nativetools` 新增 `SetWorkspace` / `SetWorkspaceDataDir` / `SetWorkspaceReadStrict`，按真实路径前缀（含符号链接与悬空链接解析）拦截写/改越界，`bash` cwd 固定工作区并做 best-effort 词法越界检查（文档写明非 OS 级沙箱，`WORKSPACE_STRICT=0` 可关）。
+- 安装脚本新增 `-WorkspaceDir`（install.ps1 / install-windows.ps1 / install-007.ps1 默认 `C:\007-Workspace`）：建目录、写入 `.env` 的 `WORKSPACE_DIR` 与 `WORKSPACE_STRICT=1`（已有非空值不覆盖）；`install.ps1` 新增 `-TaskPrefix` 透传；`.env` 模板与 `install/super-agent.env.example` 增补工作区键说明。
+- 单测：`internal/config/workspace_test.go`、`internal/nativetools/workspace_test.go`、`internal/executor/workspace_test.go`（默认/解析、`..` 逃逸拒绝、绝对路径越界拒绝、白名单/数据目录放行、strict=0 放行、符号链接逃逸拒绝、读放开/严格读、bash cwd 与越界拦截）。
+- `verify-windows.ps1` 新增工作区启动检查（隔离实例 `WORKSPACE_DIR` 建目录 + 日志 `workspace ready`），总计 26 项。
+
+### Fixed
+- Release 一行式安装持久目录 bug：`install.ps1` 原先解压到 `%TEMP%\007Agent-Win-<guid>` 并在装完删除，导致 `SUPER_AGENT_REPO_ROOT`、计划任务 wrapper 的 `cd /d`、registry 里指向仓库脚本的条目全部失效。现在解压暂存后部署到持久目录 `<InstallDir>\repo`（默认 `C:\sa007\repo`，幂等覆盖，不随临时目录删除），从 `<InstallDir>\repo\install-windows.ps1` 安装；`install-tasks.ps1` 显式传 `-WorkDir <InstallDir>\repo`；只清理 `%TEMP%` 暂存。实测隔离实例 `watchdog check: 105 checked, 105 ok, 0 broken`、`registry probe: 71 checked, 71 ok, 0 failed`。
+
 ## [Unreleased]
 
 ### Added

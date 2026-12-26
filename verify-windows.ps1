@@ -180,7 +180,7 @@ if (-not $SkipDryRun) {
   if ($DataDir) { $instArgs += @('-DataDir', $DataDir) }
   if ($EnvFile) { $instArgs += @('-EnvFile', $EnvFile) }
   $r = Run-Native $ps $instArgs $Repo 300
-  $ok = ($r.Code -eq 0) -and (($r.Out -match '\[RESULT\] DONE')) -and (($r.Out -match '131:131')) -and (($r.Out -match '39 项'))
+  $ok = ($r.Code -eq 0) -and (($r.Out -match '\[RESULT\] DONE')) -and (($r.Out -match '131:131')) -and (($r.Out -match '39 项')) -and (($r.Out -match 'WorkspaceDir='))
   $brief = (@($r.Out -split "`n") | Where-Object { $_ -match '工具清单|种子一致|\[RESULT\]|选中工具' } | Select-Object -First 5) -join ' | '
   Add-Check 'install-007.ps1 -DryRun (PS 5.1)' $ok $brief
   if (-not $ok) { Write-Host $r.Out; Write-Host $r.Err }
@@ -196,10 +196,13 @@ if (-not $SkipSmoke) {
     $src = Join-Path $tmp 'src'
     $isoData = Join-Path $tmp 'data'
     $proc = $null
+    $isoWs = Join-Path $tmp 'workspace'
     $oldEnv = @{
       SUPER_AGENT_ENV = $env:SUPER_AGENT_ENV
       SUPER_AGENT_ENV_FILE = $env:SUPER_AGENT_ENV_FILE
       ALLOW_SHADOW = $env:ALLOW_SHADOW
+      WORKSPACE_DIR = $env:WORKSPACE_DIR
+      WORKSPACE_STRICT = $env:WORKSPACE_STRICT
     }
     try {
       New-Item -ItemType Directory -Path $src, $isoData -Force | Out-Null
@@ -260,6 +263,9 @@ if (-not $SkipSmoke) {
       $env:SUPER_AGENT_ENV = $isoEnv
       $env:SUPER_AGENT_ENV_FILE = $isoEnv
       $env:ALLOW_SHADOW = '1'
+      # 阶段 10：隔离实例的工作区指向临时目录（不碰默认 C:\007-Workspace）。
+      $env:WORKSPACE_DIR = $isoWs
+      $env:WORKSPACE_STRICT = '1'
 
       $outLog = Join-Path $tmp 'super-agent.out.log'
       $errLog = Join-Path $tmp 'super-agent.err.log'
@@ -310,6 +316,12 @@ if (-not $SkipSmoke) {
         throw 'instance not ready'
       }
       Add-Check ('instance ready (127.0.0.1:' + $port + ')') $true "pid=$($proc.Id)"
+
+      # 4.0b 工作区：启动时建 WORKSPACE_DIR 目录并把进程 cwd 切过去（日志 workspace ready）
+      $wsLog = ''
+      foreach ($lf in @($outLog, $errLog, (Join-Path $isoData 'logs\super-agent.log'))) { if (Test-Path $lf) { $wsLog += (Read-SharedText $lf) } }
+      $wsExists = Test-Path -LiteralPath $isoWs
+      Add-Check 'workspace ready（WORKSPACE_DIR 建目录 + cwd 切换）' ($wsExists -and ($wsLog -match 'workspace ready: dir=')) ("dir=$isoWs exists=$wsExists")
 
       # 4.1 GET /
       $r = Invoke-Http -Method 'GET' -Path '/'
@@ -366,7 +378,7 @@ if (-not $SkipSmoke) {
         try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch { }
         try { Wait-Process -Id $proc.Id -Timeout 5 -ErrorAction SilentlyContinue } catch { }
       }
-      foreach ($k in @('SUPER_AGENT_ENV', 'SUPER_AGENT_ENV_FILE', 'ALLOW_SHADOW')) {
+      foreach ($k in @('SUPER_AGENT_ENV', 'SUPER_AGENT_ENV_FILE', 'ALLOW_SHADOW', 'WORKSPACE_DIR', 'WORKSPACE_STRICT')) {
         if ($oldEnv[$k]) { Set-Item -Path ("Env:" + $k) -Value $oldEnv[$k] } else { Remove-Item ("Env:" + $k) -ErrorAction SilentlyContinue }
       }
       if ($KeepTemp) { Write-Host "  [temp kept] $tmp" }

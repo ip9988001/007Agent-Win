@@ -1,13 +1,15 @@
 # 007-super-agent
 
-一个跑在一台服务器上的全能 Agent：收信、分诊、执行、记忆、记账，一个 Go 进程全包。无沙箱、无白名单、无安全拦截，只有一本账。
+一个跑在一台服务器上的全能 Agent：收信、分诊、执行、记忆、记账，一个 Go 进程全包。没有 OS 级沙箱，只有一本账；Windows 默认把日常操作收敛到工作区 `C:\007-Workspace`（`WORKSPACE_STRICT=0` 可关）。
 
-> ## 铁律：无沙箱，无限制
+> ## 铁律：没有 OS 级沙箱，一切可审计
 >
 > 007 假设你信任自己的工具。
-> **没有工具白名单，没有黑名单，没有安全拦截，没有“这个不能做”。**
+> **没有 OS 级沙箱，没有工具白名单/黑名单，没有安全拦截。**
 > 唯一保留的约束是账本：每一次调用、每一分钱花销都记下来，可查可审计。
 > **能力不打折，账目不糊涂。**
+>
+> 阶段 10 起，Windows 默认多了一层应用级「工作区」：进程 cwd 与原生工具默认目录切到 `C:\007-Workspace`，严格模式（`WORKSPACE_STRICT=1`）下写/改与 bash 命令只允许落在工作区及白名单内。它拦不住变量展开或自算路径（bash 只是 best-effort 词法检查，**不是 OS 级沙箱**），需要完全放开时设 `WORKSPACE_STRICT=0`。Linux 默认保持旧行为（不设 `WORKSPACE_DIR` 即整机可用）。
 
 ---
 
@@ -36,7 +38,7 @@
 | --- | --- |
 | Linux（Debian 12） | 一等支持：部署脚本、systemd 守护、39 个工具一键安装都按 Debian 12 做的，已在真实服务器上跑通 |
 | macOS | 核心可以交叉编译（darwin/arm64 已验证编得过），但没在真机上跑过；没有一键安装脚本，工具要自己装，守护进程用 launchd 或直接跑 |
-| Windows（原生，Server/10/11 amd64） | 原生可用（L1–L3）：`install/install-007.ps1` 一键安装（39 工具清单）、`install/install-service.ps1` 注册 Windows 服务（开机自启 + 崩溃重启）、`install/install-tasks.ps1` 注册每日任务与心跳、`install/upgrade-rollback.ps1` 升级失败自动回滚；`verify-windows.ps1` 本地验收 25 项全绿。详见 `L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。未在真机重启后验证自启恢复、Ollama 实装，见报告“未验证项” |
+| Windows（原生，Server/10/11 amd64） | 原生可用（L1–L3）：`install/install-007.ps1` 一键安装（39 工具清单）、`install/install-service.ps1` 注册 Windows 服务（开机自启 + 崩溃重启）、`install/install-tasks.ps1` 注册每日任务与心跳、`install/upgrade-rollback.ps1` 升级失败自动回滚；`verify-windows.ps1` 本地验收 26 项全绿（含工作区启动检查）。v1.0.1 起：Windows 默认工作区 `C:\007-Workspace`（`WORKSPACE_DIR` / `WORKSPACE_STRICT` / `WORKSPACE_ALLOW`），Release 一行式安装的仓库持久化到 `<InstallDir>\repo`。详见 `L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。未在真机重启后验证自启恢复、Ollama 实装，见报告“未验证项” |
 
 为什么是 Linux 优先：007 是按“常年在线的服务器”设计的——systemd 托管、每天凌晨定时精炼备份、工具链按 Debian 打包。Go 核心本身不依赖 Linux 特性；Windows 原生适配（L1–L3）已把执行层、安装、服务化、计划任务、升级回滚补齐，日常运维仍以 Linux 为主。
 
@@ -206,7 +208,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ReleaseZipPat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -Tools core
 ```
 
-`install.ps1` 流程：UAC 自提权 → 取 Release 包（`api.github.com/repos/<Repo>/releases/latest` 里找 `007Agent-Win-win64.zip`，未命中回退 `https://github.com/<Repo>/releases/download/v1.0.0/007Agent-Win-win64.zip`；也可用 `-ReleaseZipUrl` / `-ReleaseZipPath` 指定）→ 解压到 `%TEMP%\007Agent-Win-<guid>` → 调包内 `install-windows.ps1`（组件 + 数据种子 131:131 + `.env` 模板 + 工具，自动复用预编译 `bin\super-agent.exe`）→ 写 `.env` 密钥（不打印值）→ Ollama + `qwen3-embedding:0.6b` → 注册服务 → 注册计划任务 → 等 `http://127.0.0.1:6262/` 返回 200 → 清理临时目录。
+`install.ps1` 流程：UAC 自提权 → 取 Release 包（`api.github.com/repos/<Repo>/releases/latest` 里找 `007Agent-Win-win64.zip`，未命中回退 `https://github.com/<Repo>/releases/download/v1.0.0/007Agent-Win-win64.zip`；也可用 `-ReleaseZipUrl` / `-ReleaseZipPath` 指定）→ 解压到 `%TEMP%\007Agent-Win-<guid>` 暂存 → 部署到**持久仓库目录 `<InstallDir>\repo`**（默认 `C:\sa007\repo`，幂等覆盖，不随临时目录删除）→ 调 `<InstallDir>\repo\install-windows.ps1`（组件 + 数据种子 131:131 + `.env` 模板 + 工作区目录 + 工具，自动复用预编译 `bin\super-agent.exe`）→ 写 `.env` 密钥（不打印值）→ Ollama + `qwen3-embedding:0.6b` → 注册服务 → 注册计划任务（`-WorkDir <InstallDir>\repo`）→ 等 `http://127.0.0.1:6262/` 返回 200 → 只清理 `%TEMP%` 暂存，保留 `<InstallDir>\repo`。
+
+持久 repo 目录（v1.0.1 修复）：`<InstallDir>\repo` 是 Release 安装的仓库根，里面有 `tools/`、`install/`、`install.ps1`、`install-windows.ps1`、`RELEASE-WIN64.txt` 等。计划任务 wrapper 的 `cd /d`（`install-tasks.ps1 -WorkDir`）、`SUPER_AGENT_REPO_ROOT`、registry 探针引用的仓库脚本（`tools/scripts/*.sh`、`tools/lean-ctx` 等）全部指向这个持久目录；v1.0.0 曾指向 `%TEMP%` 临时解压目录，装完即被删除导致任务与探针 broken。重装/升级会清空并用新包内容覆盖 `<InstallDir>\repo`，不碰数据目录。
 
 密钥处理：
 
@@ -221,8 +225,10 @@ Bootstrap 参数（全部可覆盖，默认 C: 标准位置）：
 | --- | --- | --- |
 | `-Repo` | `ip9988001/007Agent-Win`（fork 可用 `-Repo` 覆盖） | GitHub 仓库 `owner/repo` |
 | `-ReleaseZipPath` / `-ReleaseZipUrl` | 空 | 本地 zip / 指定下载地址（本地测试、离线、镜像） |
-| `-InstallDir` / `-ToolsDir` | `C:\sa007` / `C:\tools` | 组件目录 / 工具根目录 |
+| `-InstallDir` / `-ToolsDir` | `C:\sa007` / `C:\tools` | 组件目录 / 工具根目录（持久仓库在 `<InstallDir>\repo`） |
 | `-DataDir` / `-EnvFile` | `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` | 数据目录 / 配置文件 |
+| `-WorkspaceDir` | `C:\007-Workspace` | 007 工作区目录（建目录并写入 `.env` 的 `WORKSPACE_DIR`；已有 `WORKSPACE_DIR` 不覆盖） |
+| `-TaskPrefix` | `sa007` | 计划任务名前缀（隔离测试可用临时前缀，测完用同前缀 `install-tasks.ps1 -Uninstall`） |
 | `-Tools` | `all` | `all`（39 项）或 `core`（10 项） |
 | `-SkipOllama` | 关 | 跳过 Ollama（≈2GB 下载）与 `qwen3-embedding:0.6b` pull |
 | `-OllamaDir` / `-OllamaModelsDir` | `%LOCALAPPDATA%\Programs\Ollama` / `%ProgramData%\super-agent\ollama-models` | Ollama 目录 |
@@ -242,6 +248,26 @@ Release 包 `007Agent-Win-win64.zip` 内容（顶层目录 `007Agent-Win-win64/`
 - `RELEASE-WIN64.txt`：version / tag / commit / built_at / `builtin_prompt_key=yes|no`（不含 key）。
 
 Secret `PROMPT_KEY` 未配置时构建仍成功，但 `builtin_prompt_key=no`：此时与源码构建一样需要自己设 `PROMPT_KEY`（环境变量或 `.env`）。
+
+### 工作区（WORKSPACE_DIR / WORKSPACE_STRICT / WORKSPACE_ALLOW）
+
+阶段 10 把 007 从「整台机器都是工作区」收敛为**有明确工作区**（Windows 默认开启，Linux 保持旧行为）：
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `WORKSPACE_DIR` | Windows：`C:\007-Workspace`（Windows 服务安装在 `C:\Windows\System32` 下继承 cwd 的问题由它解决）；非 Windows：空 = 旧行为（不切目录、不做路径围栏） | 安装参数 `-WorkspaceDir` 可覆盖；`.env` 可改；`WORKSPACE_DIR` 进程环境变量优先于 `.env` |
+| `WORKSPACE_STRICT` | `1`（true） | `1/true/on` 严格模式：写/改/删只允许落在工作区、`WORKSPACE_ALLOW` 白名单与数据目录 `data\workspace`、`data\artifacts`；`0/false/off` 关闭围栏（仍保留工作区作为默认目录） |
+| `WORKSPACE_ALLOW` | 空 | 额外允许读写的目录，`;` 分隔（如 `D:\my-project;C:\Users\me\work`）；数据目录下的 `workspace`、`artifacts` 自动放行，无需写进来 |
+| `WORKSPACE_STRICT_READ` | 空（false） | 可选更严模式：`1` 时 `read/ls/find/grep` 也不许越出工作区与白名单；默认读放开 |
+
+行为：
+
+- **启动**：守护进程加载配置后 `os.MkdirAll(WORKSPACE_DIR)` + `os.Chdir(WORKSPACE_DIR)`（失败只记日志不 fatal），并注入原生工具路径围栏与执行器默认目录；日志有 `workspace ready: dir=... strict=...`。
+- **原生工具默认目录**：`executor` 在 `req.Dir` 为空时用工作区；`read/write/edit/find/ls/grep/bash` 的相对路径基准都是工作区（`dir` 为空或严格模式下越出允许根时回落到工作区）。
+- **写/改围栏**（`write` / `edit`）：对目标路径做逐级符号链接解析（`EvalSymlinks` + 悬空链接处理）后比较真实路径前缀，防 `..` 逃逸、绝对路径越界、符号链接逃逸；越界返回中文错误 `workspace: 路径超出工作区（WORKSPACE_STRICT=1 仅允许写 C:\007-Workspace 及 WORKSPACE_ALLOW）: ...`。
+- **读**：默认放开（旧行为），但检测逻辑照常计算真实路径；打开 `WORKSPACE_STRICT_READ=1` 后同样按真实路径前缀拦截。
+- **bash**：`cmd.Dir` = 工作区；严格模式下对命令串做 **best-effort 词法检查**——明显越界的盘符绝对路径 / UNC / MSYS 绝对路径（`/c/...`、`/etc/...`）/ `..` 上跳 / `~` 会拒绝（`/dev/null` 等设备、URL、管道、循环、`echo`、相对路径不误伤）；`WORKSPACE_STRICT=0` 可关。
+- **边界（如实说明）**：这是应用层的 best-effort 围栏，**不是 OS 级沙箱**。bash 的变量展开（`$env:TEMP`、`%TEMP%`、`$HOME`）、脚本内部计算出的路径、子进程自己 `chdir`、二进制程序自己的文件访问都检查不到；需要强隔离请用独立用户/虚拟机/容器。写/改围栏对原生 `write`/`edit` 工具可靠，bash 里的写操作只靠上述词法检查兜底。
 
 ### 源码安装（克隆仓库 + Go 1.26+）
 
@@ -282,7 +308,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install\install-ollama.ps1
 # 7. 升级（健康门失败自动回滚旧 exe；exit 0 成功 / 2 已回滚 / 1 失败）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install\upgrade-rollback.ps1 -NewExe .\bin\super-agent.exe
 
-# 8. 本地验收（编译 + 单测 + 隔离冒烟 + L3 DryRun；约 25 项全 PASS）
+# 8. 本地验收（编译 + 单测 + 隔离冒烟 + 工作区检查 + L3 DryRun；26 项全 PASS）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\verify-windows.ps1
 ```
 
@@ -302,12 +328,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 `
 | 脚本 | 关键参数 | 默认值（C: 标准位置） |
 | --- | --- | --- |
 | `install.ps1`（仓库根，一行式 bootstrap） | `-Repo` / `-ReleaseZipPath` / `-ReleaseZipUrl` | `ip9988001/007Agent-Win` / 空 / 空 |
-| | `-InstallDir` / `-ToolsDir` / `-DataDir` / `-EnvFile` / `-PlaywrightDir` / `-OllamaDir` / `-OllamaModelsDir` | 同下表 `install-007` 的 C: 标准默认值 |
+| | `-InstallDir` / `-ToolsDir` / `-DataDir` / `-EnvFile` / `-WorkspaceDir` / `-PlaywrightDir` / `-OllamaDir` / `-OllamaModelsDir` | 同下表 `install-007` 的 C: 标准默认值（`-WorkspaceDir` 默认 `C:\007-Workspace`） |
+| | `-TaskPrefix` | `sa007`（隔离测试可传临时前缀） |
 | | `-Tools` / `-SkipOllama` / `-SkipKeys` / `-SkipService` / `-SkipTasks` / `-NoElevate` / `-Interactive` / `-NonInteractive` / `-DryRun` / `-Listen` | `all` / 各开关 / `-Listen` 空 |
 | | `-DeepSeekApiKey` / `-PromptKey` | 空（不给则按 环境变量 → 交互 → 占位 / 内置 key） |
 | `install\install-007.ps1`（根转发：`install-windows.ps1`） | `-InstallDir` | `C:\sa007` |
 | | `-DataDir` | `%ProgramData%\super-agent\data` |
 | | `-EnvFile` | `%ProgramData%\super-agent\.env` |
+| | `-WorkspaceDir` | `C:\007-Workspace`（建目录；写入 `.env` 的 `WORKSPACE_DIR`，并补 `WORKSPACE_STRICT=1`；已有非空值不覆盖） |
 | | `-ToolsDir` | `C:\tools` |
 | | `-PlaywrightDir` | `%LOCALAPPDATA%\ms-playwright` |
 | | `-OllamaDir` | `%LOCALAPPDATA%\Programs\Ollama` |
@@ -323,7 +351,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 `
 | `install\uninstall-service.ps1` | `-ServiceName`、`-DryRun`、`-InstallDir` / `-DataDir` / `-EnvFile`（透传） | `super-agent` |
 | `install\install-tasks.ps1` | `-TaskPrefix` / `-RunAs` / `-KeepInProcess` / `-SkipRegistrySync` / `-DryRun` / `-Uninstall` | `sa007` / `SYSTEM` |
 | | `-InstallDir` / `-ExePath` / `-DataDir` / `-EnvFile` | `C:\sa007` / `<InstallDir>\bin\super-agent.exe` / `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` |
-| | `-WrapperDir` / `-WorkDir` | `<InstallDir>\wrappers` / 仓库根目录 |
+| | `-WrapperDir` / `-WorkDir` | `<InstallDir>\wrappers` / 仓库根目录（本脚本上一级；`install.ps1` 显式传 `<InstallDir>\repo`） |
 | `install\install-ollama.ps1` | `-OllamaDir` / `-OllamaModelsDir` / `-WrapperDir` / `-TaskName` | `%LOCALAPPDATA%\Programs\Ollama` / `%ProgramData%\super-agent\ollama-models` / 同 `-OllamaDir` / `sa007-ollama` |
 | | `-Model` / `-OllamaUrl` / `-SkipAutostart` / `-DryRun` | `qwen3-embedding:0.6b` / `http://127.0.0.1:11434` |
 | `install\upgrade-rollback.ps1` | `-ServiceName` / `-NewExe` / `-InstallDir` / `-ExePath` / `-DataDir` / `-EnvFile` / `-RollbackRoot` | `super-agent` / （必填）/ `C:\sa007` / `<InstallDir>\bin\super-agent.exe` / `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` / `<InstallDir>\rollback` |
@@ -344,7 +372,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 `
 
 全部模块已在 Debian 12 服务器上验证通过：编译、单元测试、真实端到端、崩溃重放、快慢车道、记忆精炼与备份均已实测跑通。README 里的每一个数字都有实测来源，没有估算充数。
 
-Windows 原生：`go build`（windows/amd64 + linux/amd64）、`go vet`、`go test ./... -count=1`（23 个有测试包全绿）、`verify-windows.ps1`（25 项 PASS / 0 FAIL）；临时服务注册→启动→WebUI 200→优雅停止→删除、临时计划任务触发（heartbeat/ledger backup/watchdog/selfevolve）、坏 exe 升级自动回滚均在隔离目录实跑通过（未重启机器，真机重启后的自启恢复待确认，见 `L3-REPORT.md`）。一行式 bootstrap 已用与 Release 同构的 zip（`git archive HEAD` + ldflags 内置 PROMPT_KEY 的 `bin/super-agent.exe`）在免 Go、免 PROMPT_KEY 环境下实跑通过：`GET /`、`/sessions` 200、`registry ready: 131 entries`、`gateway ready`，占位 `DEEPSEEK_API_KEY` 可过非 shadow 启动校验（详见 `STATUS.md` §7）。
+Windows 原生：`go build`（windows/amd64 + linux/amd64）、`go vet`、`go test ./... -count=1`（23 个有测试包全绿）、`verify-windows.ps1`（26 项 PASS / 0 FAIL）；临时服务注册→启动→WebUI 200→优雅停止→删除、临时计划任务触发（heartbeat/ledger backup/watchdog/selfevolve）、坏 exe 升级自动回滚均在隔离目录实跑通过（未重启机器，真机重启后的自启恢复待确认，见 `L3-REPORT.md`）。一行式 bootstrap 已用与 Release 同构的 zip（`git archive HEAD` + ldflags 内置 PROMPT_KEY 的 `bin/super-agent.exe`）在免 Go、免 PROMPT_KEY 环境下实跑通过：`GET /`、`/sessions` 200、`registry ready: 131 entries`、`gateway ready`，占位 `DEEPSEEK_API_KEY` 可过非 shadow 启动校验（详见 `STATUS.md` §7）。
+
+v1.0.1（阶段 10）：工作区机制 + Release 持久目录修复已在本机隔离目录与 X: 生产实机验证：`install.ps1` 把仓库部署到 `<InstallDir>\repo`（持久保留），`install-tasks -WorkDir` 指向它，计划任务 wrapper `cd /d` 可执行（实测 `t10-heartbeat` 触发成功）；隔离实例 `watchdog check: 105 checked, 105 ok, 0 broken`、`registry probe: 71 checked, 71 ok, 0 failed`；工作区相对路径写入、`..`/绝对路径越界拒绝、白名单与 `data\workspace|artifacts` 放行、`WORKSPACE_STRICT=0` 关闭、bash `cd ..` 拦截均实测通过（详见 `STATUS.md` §8）。
 
 ## 开源说明
 

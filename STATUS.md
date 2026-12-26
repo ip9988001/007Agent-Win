@@ -304,3 +304,71 @@ Remove-Item Env:GOOS,Env:GOARCH
 - bootstrap 的「服务 / 计划任务 / 就绪探测 / Ollama」分支在 e2e 里用 `-SkipService -SkipTasks -SkipOllama` 跳过（前三者在 L3 已验证，bootstrap 只做参数透传；本机已有 Ollama 11434，未重装 ≈2GB）。
 - `install-007.ps1` 默认优先复用 `bin\super-agent.exe`：源码开发改完代码后重装需加 `-ForceBuild`（README 已写）。
 - 24 个第三方脚本（`tools\seo-toolkit\...`、`tools-seed\seo-toolkit\...` 的 `*.ps1`，纯英文、上游原样）原本无 BOM，本轮未改；AST 均 0 错。
+
+## 八、阶段 10：工作区机制 + Release 持久目录修复（v1.0.1，2026-12-27）
+
+目标：把 007 从「整台机器都是工作区」收敛为有明确工作区（Windows 默认 `C:\007-Workspace`，非 Windows 保持旧行为）；修复 Release 一行式安装把仓库放在 `%TEMP%` 导致计划任务 wrapper `cd /d` 与 registry 仓库脚本探针在装完即失效的 bug。
+
+### 8.1 提交
+
+| commit | 说明 |
+| --- | --- |
+| `407bdf6` | feat(workspace): configurable workspace fence for native tools (stage 10) |
+| `ebb7707` | fix(install): persist release repo under InstallDir/repo + workspace params (stage 10) |
+| 本次 docs 提交 | docs: stage 10 workspace + persistent repo（README / STATUS / CHANGELOG / verify-windows.ps1） |
+
+### 8.2 改了什么
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/config/config.go`、`envpath_windows.go`、`envpath_unix.go`、`workspace_test.go`（新） | 新增 `WorkspaceDir`（`WORKSPACE_DIR`；Windows 默认 `C:\007-Workspace`，非 Windows 空）、`WorkspaceStrict`（`WORKSPACE_STRICT`，默认 true，认 1/true/on 与 0/false/off）、`WorkspaceAllow`（`WORKSPACE_ALLOW`，`;` 分隔）、`WorkspaceStrictRead`（`WORKSPACE_STRICT_READ`，默认 false）；`.env` 先行、进程环境变量覆盖；无 .env 文件时环境变量同样生效；`SplitWorkspaceAllow`、`ResolveWorkspaceDir`。 |
+| `internal/nativetools/workspace.go`（新）、`nativetools.go`、`workspace_test.go`（新） | `SetWorkspace(root, strict, allow)` / `SetWorkspaceDataDir(dataDir)` / `SetWorkspaceReadStrict(bool)`；`resolve` 在 dir 为空或严格模式下 dir 越出允许根时回落到工作区；`write`/`edit` 用逐级符号链接解析后的真实路径比较前缀（防 `..`、绝对路径、符号链接、悬空符号链接逃逸），越界返回中文错误并提示 `WORKSPACE_STRICT=0`；`read/ls/find/grep` 默认放开、检测真实路径，`WORKSPACE_STRICT_READ=1` 时拦截越界读；`bash` 的 `cmd.Dir` 固定工作区，严格模式下对命令串做 best-effort 词法检查（盘符绝对路径 / UNC / MSYS 绝对路径 / `..` 上跳 / `~` 越界即拒；`/dev/null`、URL、管道、循环、echo、相对路径不误伤）；数据目录 `workspace`、`artifacts` 自动加入允许根。 |
+| `internal/executor/executor.go`、`workspace_test.go`（新） | `Executor.WorkspaceDir` 字段 + 包级 `SetWorkspaceDir`；`req.Dir` 为空时普通命令 `cmd.Dir` 与原生工具默认目录都落到工作区（都为空则保持旧行为，既有测试不受影响）。 |
+| `cmd/super-agent/main.go` | `setupWorkspace(cfg, dataDir)`：`os.MkdirAll` + `os.Chdir(工作区)`（失败只记日志不 fatal），注入 `nativetools.SetWorkspace/SetWorkspaceDataDir/SetWorkspaceReadStrict` 与 `executor.SetWorkspaceDir`，日志打 `workspace ready: dir=... strict=...`。 |
+| `install/install-007.ps1` | 新增 `-WorkspaceDir`（默认 `C:\007-Workspace`）：建目录；`.env` 模板加 `WORKSPACE_DIR` / `WORKSPACE_STRICT=1`；已有 `.env` 用 `Ensure-EnvKey` 补键（已有非空值不覆盖，不动其它键与密钥）。 |
+| `install.ps1`、`install-windows.ps1` | 新增 `-WorkspaceDir`（透传）与 `-TaskPrefix`（透传 install-tasks）；**持久仓库目录 `<InstallDir>\repo`**：zip 先解压到 `%TEMP%` 暂存，校验包含 `install\install-007.ps1` 后清空并覆盖部署到 `<InstallDir>\repo`，从 `<InstallDir>\repo\install-windows.ps1` 执行；`finally` 只删 `%TEMP%` 暂存、不删 repo；调用 install-tasks 显式传 `-WorkDir <InstallDir>\repo -TaskPrefix <TaskPrefix>`；DryRun 不写持久目录；汇总打印仓库目录/工作区。 |
+| `install/install-tasks.ps1` | 仅文档说明：`-WorkDir` 默认仍为脚本上一级（源码安装兼容），Release 由 `install.ps1` 显式传持久 repo。 |
+| `install/super-agent.env.example` | 增补 `WORKSPACE_STRICT=1`（注释）与 `WORKSPACE_DIR` / `WORKSPACE_ALLOW` 说明。 |
+| `verify-windows.ps1` | install-007 DryRun 断言增加 `WorkspaceDir=`；隔离实例注入临时 `WORKSPACE_DIR/WORKSPACE_STRICT=1`（不碰默认 `C:\007-Workspace`），新增检查「workspace ready（WORKSPACE_DIR 建目录 + cwd 切换）」；总计 26 项。 |
+| `README.md`、`CHANGELOG.md`、`STATUS.md` | 更新铁律说明与工作区章节（默认值/严格模式/bash 边界/安装参数/持久 repo）、参数表、验证状态；CHANGELOG 增 `[v1.0.1]`；STATUS 增本节。 |
+
+### 8.3 本地端到端冒烟（`C:\_e2e10`，release 同构 zip）
+
+- **构造 release 同构 zip**：从 HEAD `ebb7707` 做 `git archive`，`bin/super-agent.exe` 用 `-ldflags "-s -w -X 007-super-agent/internal/prompt.builtinPromptKey=<取自本机 .env，进程内读取、未打印>"` 构建（19,797,504 bytes），带 `RELEASE-WIN64.txt`（`builtin_prompt_key=yes`），`Compress-Archive` + .NET 归一 zip 条目分隔符；zip 60,746,514 bytes / 4691 entries；确认 zip 内含 `internal/nativetools/workspace.go`，`install.ps1` 含持久 repo 逻辑。
+- **安装命令**（从 zip 内的 `install.ps1` 运行）：
+  `install.ps1 -ReleaseZipPath C:\_e2e10\007Agent-Win-win64.zip -InstallDir C:\_e2e10\sa007 -ToolsDir C:\_e2e10\tools -DataDir C:\_e2e10\data -EnvFile C:\_e2e10\sa007.env -WorkspaceDir C:\_e2e10\workspace -PlaywrightDir C:\_e2e10\ms-playwright -SkipOllama -SkipService -SkipKeys -NoElevate -Tools core -NonInteractive -TaskPrefix t10 -Listen 127.0.0.1:6295`
+  → 完成：`[RESULT] DONE（14 项记录，1 项需关注：python3 安装器返回 0 但 C:\_e2e10\tools\python311 下未找到 python.exe，隔离环境工具下载问题，与本轮改动无关）`；`install-tasks` 创建 `t10-backup/refine/selfevolve/registry-sync/heartbeat/watchdog` 6 个任务成功。
+- **持久 repo 校验**：`C:\_e2e10\sa007\repo` 存在，含 `install/install-007.ps1`、`install.ps1`、`install-windows.ps1`、`tools/scripts`（19 项）、`bin/` 等；`%TEMP%\007Agent-Win-*` 无残留；`C:\_e2e10\sa007\wrappers\t10-heartbeat.cmd` 内 `cd /d "C:\_e2e10\sa007\repo"`（目录存在）。
+- **`.env`**：模板写入 `WORKSPACE_DIR=C:\_e2e10\workspace`、`WORKSPACE_STRICT=1`、`DATA_DIR=...`；DEEPSEEK 为占位值；PROMPT_KEY 未写入（走内置）。
+- **计划任务实跑**：`schtasks /Run /TN t10-heartbeat` → `C:\_e2e10\data\logs\task-heartbeat.log`：
+  `heartbeat-run: wrote C:\_e2e10\data\heartbeat.json gateway_ok=true listen=127.0.0.1:6262`（wrapper cd 成功、exe 正常跑）；随后 `install-tasks.ps1 -Uninstall -TaskPrefix t10 ...` 删除 6 个任务并移除 `SUPER_AGENT_EXTERNAL_SCHEDULER`。
+- **隔离实例**（`C:\_e2e10\sa007\bin\super-agent.exe --data-dir C:\_e2e10\data --listen 127.0.0.1:6295`，`SUPER_AGENT_ENV=C:\_e2e10\sa007.env`，`SUPER_AGENT_REPO_ROOT=C:\_e2e10\sa007\repo`，工作目录 `C:\_e2e10`）：
+  - `GET /` **200**（74,182 bytes）、`GET /sessions` **200**；`workspace dir exists: True`；
+  - 日志：`workspace ready: dir=C:\_e2e10\workspace strict=true strict_read=false allow=[] data_dir=C:\_e2e10\data`、`registry ready: 131 entries`、`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`（旧 bug 下 repo 脚本类探针 broken；持久 repo 后归零）、`registry probe: 71 checked, 71 ok, 0 failed`、`gateway ready: listening 127.0.0.1:6295`。
+- **工作区行为实跑**（在持久 repo 副本里加临时用例 `TestE2EWorkspace`，`go test ./internal/nativetools -run TestE2EWorkspace -v` → PASS）：
+  - 相对路径 `write e2e-rel.txt`（dir 空）→ 落在 `C:\_e2e10\workspace\e2e-rel.txt`；`bash echo bash-e2e > bash-rel.txt` → 落在 `C:\_e2e10\workspace\bash-rel.txt`；
+  - `write ../outside/escape.txt` 与绝对路径 `C:\_e2e10\outside\abs.txt` 被拒（`workspace: 路径超出工作区（WORKSPACE_STRICT=1 ...）`），文件未创建；`bash cd ..` 被拒（`workspace: 命令疑似越出工作区 ...`）；
+  - 白名单 `C:\_e2e10\allow\ok.txt` 允许；`data\workspace\deliverable.txt`、`data\artifacts\deliverable.txt` 允许；`WORKSPACE_STRICT=0` 时 `C:\_e2e10\outside\loose.txt` 放行。
+- **清理**：隔离实例已停（6295 无监听）、`C:\_e2e10` 删除、`%TEMP%` 无残留；安装过程改动的 Machine 环境变量（`SUPER_AGENT_ENV/REPO_ROOT`、PATH、UV/PIP/npm/Ollama/CHROME/PLAYWRIGHT 等）与 PATH 已按安装前快照全部恢复并逐项核对，快照文件删除。
+
+### 8.4 X: 生产实机适配（未重启机器、未动既有数据）
+
+- `X:\000777\super-agent.env` 追加（第 27/28 行，无 BOM 保持原编码，未改任何密钥行）：`WORKSPACE_DIR=X:\000777\workspace`、`WORKSPACE_STRICT=1`；目录 `X:\000777\workspace` 已创建。
+- 用当前 HEAD 重新 `go build -o X:\000777\tmp-step10-super-agent.exe ./cmd/super-agent`（19,797,504 bytes）→ 停服务 `super-agent` → 旧 exe 备份为 `X:\000777\sa007\bin\super-agent.exe.bak-stage10` → 替换 → `Start-Service super-agent`。
+- 验证：服务 **Running**；`GET http://127.0.0.1:6262/` **200**（74,182 bytes）；日志（`X:\000777\sa007-data\logs\super-agent.log`）：
+  `workspace ready: dir=X:\000777\workspace strict=true strict_read=false allow=[] data_dir=X:\000777\sa007-data`、`config ready: data_dir=X:\000777\sa007-data listen=127.0.0.1:6262 shadow=false env_file=X:\000777\super-agent.env`、`registry ready: 131 entries`、`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`、`registry probe: 71 checked, 71 ok, 0 failed`、`gateway ready: listening 127.0.0.1:6262`；工作区目录存在；`sa007` 7 个任务未改动。
+
+### 8.5 回归
+
+- `go build ./...`（windows/amd64）exit 0；`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...` exit 0；`go vet ./...` exit 0；`go test ./... -count=1` **23 包 ok / 0 FAIL**。
+- `verify-windows.ps1 -InstallDir X:\000777\sa007 -ToolsDir X:\000777\tools -DataDir X:\000777\sa007-data -EnvFile X:\000777\super-agent.env` → **26 项 PASS / 0 FAIL**，`[VERIFY RESULT] PASS`（新增 workspace ready 检查 PASS）。
+- 本轮改/新增 `.ps1`（`install.ps1`、`install-windows.ps1`、`install/install-007.ps1`、`install/install-tasks.ps1`、`verify-windows.ps1`）均 UTF-8 with BOM + PowerShell 5.1 AST 0 错。
+
+### 8.6 遗留 / 风险
+
+- 工作区围栏是**应用层 best-effort**，不是 OS 级沙箱：bash 的变量展开（`$env:TEMP`/`%TEMP%`/`$HOME`）、脚本内部自算路径、子进程自行 `chdir`、二进制程序自身文件访问检查不到；写/改围栏对原生 `write`/`edit` 可靠，bash 写操作只靠词法检查兜底。文档已写明，`WORKSPACE_STRICT=0` 可关。
+- 非 Windows 默认工作区为空（不改变 Linux 旧行为）；Linux 上设 `WORKSPACE_DIR` 才会启用围栏，本轮未在 Linux 实机跑 e2e（交叉编译通过 + 单测 Windows/Linux 通用写法）。
+- Release 一行式冒烟使用本机与 release 同构 zip（免 Go、内置 PROMPT_KEY），未走 GitHub 下载的线上 zip；v1.0.1 发布后另用 GitHub 上真实 `install.ps1` + Release zip 做线上隔离冒烟。
+- 隔离环境 `-Tools core` 中 python3 工具安装项报 `failed`（安装器返回 0 但目录无 python.exe），与本轮改动无关，保留给工具安装器后续排查。
+- X: 生产 `sa007\bin\super-agent.exe` 已替换为新构建（备份 `super-agent.exe.bak-stage10`）；服务已重启生效。`X:\000777\super-agent.env` 已加工作区两键。机器未重启。
+- GitHub PAT 仅在本会话各 pwsh 进程内使用（`$env:GH_TOKEN`），未打印/未落盘/未写入 git config；发版完成后需轮换。
