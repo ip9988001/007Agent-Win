@@ -11,7 +11,8 @@
     "uv": "uv tool install <uv_spec>，shim 落到 ToolsDir\\bin（UV_TOOL_BIN_DIR）。",
     "winget": "winget install --id <winget>（本机无 winget 时回退 url；都没有则记 skipped）。",
     "seed": "私密种子文件（scripts/seed-tools.sh 恢复），不经公网下载；只检查文件是否存在。",
-    "unavailable": "Windows 无官方可用二进制（如 lightpanda nightly）；明确记 unavailable。"
+    "replacement": "Windows 无官方二进制，安装兼容 shim 用等价实现替代（install\\shims\\<name>.cmd → InstallDir\\bin），按 verify 自检。",
+    "unavailable": "Windows 无官方可用二进制且无等价替代；明确记 unavailable。"
   },
   "tools": [
     {
@@ -29,11 +30,12 @@
       "adapt_note": "npm 全局命令是 .cmd，Go os/exec 与 cmd 均可直接执行；浏览器需再跑 npx playwright install chromium。"
     },
     {
-      "name": "lightpanda", "title": "lightpanda", "category": "fetch",
-      "linux_version": "1.1.0-nightly", "windows_version": "N/A",
-      "core": false, "method": "unavailable", "bin": ["lightpanda.exe"],
-      "verify": "lightpanda version", "adapt": "unavailable",
-      "adapt_note": "官方 nightly 仅发布 linux/macos 二进制（x86_64/aarch64），无 Windows 构建；Windows 上探针失败、规划器自动排除，可用 WSL2 或源码自建。"
+      "name": "lightpanda", "title": "lightpanda (replacement shim)", "category": "fetch",
+      "linux_version": "1.1.0-nightly", "windows_version": "replacement: headless Chromium (Playwright chromium via chrome-nosandbox)",
+      "core": false, "method": "replacement", "bin": ["lightpanda.cmd"],
+      "shim_source": "install/shims/lightpanda.cmd",
+      "verify": "lightpanda version", "adapt": "replacement",
+      "adapt_note": "官方 nightly 仅发布 linux/macos 二进制，无 Windows 构建。改为安装 install/shims/lightpanda.cmd 到 InstallDir\\bin：lightpanda version 输出替代说明+Chromium 版本，lightpanda fetch <url> / lightpanda <url> 经同目录 chrome-nosandbox.cmd（Playwright chromium --headless=new --dump-dom）输出渲染后的 HTML DOM；--dump markdown/semantic_tree 兼容接受但降级为 HTML，serve/mcp 不支持。"
     },
     {
       "name": "scrapling", "title": "scrapling", "category": "fetch",

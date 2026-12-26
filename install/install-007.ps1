@@ -646,6 +646,11 @@ Write-EnvTemplate
 Set-EnvVar 'SUPER_AGENT_ENV' $EnvFile
 # Python UTF-8 模式（跨进程持久化）：避免 Python CLI 在 GBK 管道里打印 emoji 崩溃。
 Set-EnvVar 'PYTHONUTF8' '1'
+# 仓库根（tools\ 所在目录）：Windows 探针/执行器把仓库内相对 entry_point
+# （tools/lean-ctx、tools/scripts/*.sh 等）按它解析；显式可配置，不写死盘符。
+Set-EnvVar 'SUPER_AGENT_REPO_ROOT' $script:RepoRoot
+# impeccable 引擎的 skill 目录（可选，引擎据此内联 reference 文案）。
+Set-EnvVar 'IMPECCABLE_SKILL_DIR' (Join-Path $script:RepoRoot 'tools\skills\impeccable')
 
 # ---------- 4. 按清单安装 39 工具 ----------
 function Install-OneTool {
@@ -665,6 +670,29 @@ function Install-OneTool {
       Add-ReportEntry -Name $name -Category $t.category -Method $method -Status 'present' -Detail ("种子存在：" + $t.seed_path)
     } else {
       Add-ReportEntry -Name $name -Category $t.category -Method $method -Status 'skipped' -Detail ("缺私密种子 " + $t.seed_path + "（scripts/seed-tools.sh 恢复后可重跑）")
+    }
+    return
+  }
+  if ($method -eq 'replacement') {
+    # Windows 无官方二进制的工具用等价 shim 替代（模板在 install\shims\<name>.cmd）。
+    $shimName = [string]$t.name + '.cmd'
+    $shimTpl = Join-Path $PSScriptRoot (Join-Path 'shims' $shimName)
+    $shim = Join-Path $bindir $shimName
+    if ($DryRun) {
+      Add-ReportEntry -Name $name -Category $t.category -Method $method -Status 'dryrun' -Detail "将生成 $shim（模板 install\shims\$shimName）"
+      return
+    }
+    if (-not (Test-Path $shimTpl)) {
+      Add-ReportEntry -Name $name -Category $t.category -Method $method -Status 'failed' -Detail "缺 shim 模板 $shimTpl"
+      return
+    }
+    if (-not (Test-Path $bindir)) { New-Item -ItemType Directory -Path $bindir -Force | Out-Null }
+    Copy-Item $shimTpl $shim -Force
+    Add-PathDir $bindir
+    if (Test-Path $shim) {
+      Add-ReportEntry -Name $name -Category $t.category -Method $method -Status 'ok' -Detail "replacement shim：$shim（headless Chromium / chrome-nosandbox）"
+    } else {
+      Add-ReportEntry -Name $name -Category $t.category -Method $method -Status 'failed' -Detail "生成 $shim 失败"
     }
     return
   }
@@ -1040,7 +1068,7 @@ function New-GenerateChromeNosandboxShim {
 @echo off
 setlocal
 set "CHROME=%CHROME_EXE%"
-if not defined CHROME if defined CHROME_PATH if exist "%CHROME_PATH%" set "CHROME=%CHROME_PATH%"
+if not defined CHROME if defined CHROME_PATH if /i not "%CHROME_PATH%"=="%~f0" if exist "%CHROME_PATH%" set "CHROME=%CHROME_PATH%"
 set "PWROOT=%PLAYWRIGHT_BROWSERS_PATH%"
 if not defined PWROOT if exist "__PWROOT__" set "PWROOT=__PWROOT__"
 if not defined PWROOT set "PWROOT=%LOCALAPPDATA%\ms-playwright"

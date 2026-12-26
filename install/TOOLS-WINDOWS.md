@@ -48,17 +48,28 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-007.ps
 | shim | 位置 | 作用 |
 | --- | --- | --- |
 | `python3.cmd` / `python3.exe` | `C:\tools\python311\python3.exe`（`python.exe` 硬链接）+ `C:\sa007\bin\python3.cmd` | 绕开 `%LOCALAPPDATA%\Microsoft\WindowsApps\python3.exe` 的 Microsoft Store 占位；`python3` 前置进 PATH 后优先命中真解释器 |
-| `chrome-nosandbox.cmd` | `C:\sa007\bin\chrome-nosandbox.cmd` | 定位 playwright chromium（或 `CHROME_PATH`/`CHROME_EXE`），加 `--headless=new --no-sandbox --disable-dev-shm-usage --disable-gpu` |
+| `chrome-nosandbox.cmd` | `C:\sa007\bin\chrome-nosandbox.cmd`（模板在 `install\install-007.ps1` 的 `New-GenerateChromeNosandboxShim`） | 定位 playwright chromium（`CHROME_EXE`，其次 `CHROME_PATH`——已跳过指向自身的递归——再按 `PLAYWRIGHT_BROWSERS_PATH` / `%LOCALAPPDATA%\ms-playwright` 搜索），加 `--headless=new --no-sandbox --disable-dev-shm-usage --disable-gpu` |
+| `lightpanda.cmd` | `C:\sa007\bin\lightpanda.cmd`（模板 `install\shims\lightpanda.cmd`，安装脚本 `method=replacement` 复制） | lightpanda 无 Windows 官方构建，用无头 Chromium 兼容替代：`version` 输出替代说明 + Chromium 版本；`fetch <url>` / `<url>` 经同目录 `chrome-nosandbox.cmd --dump-dom` 输出渲染后 HTML DOM；`--dump markdown/semantic_tree` 降级为 HTML，`serve`/`mcp` 不支持；不写死盘符 |
 | `ghidra.cmd` | `C:\sa007\bin\ghidra.cmd` | 包装 `<ghidra>\ghidra_*_PUBLIC\support\analyzeHeadless.bat`（安装 ghidra 时生成） |
 | `ast-grep.cmd` | `C:\tools\bin\ast-grep.cmd` | 若官方 zip 只带 `sg.exe`，补一个 `ast-grep.cmd → sg.exe` |
 
 入口分派（Go 代码层，见 `internal/winenv` + `internal/registry/probe_path_windows.go`）：
 `.sh` → Git Bash `bash.exe`；`.py` → `python3/python/py`（跳过 WindowsApps 占位）；
-`.js/.cjs/.mjs` → `node`；`.ps1` → `powershell.exe -File`；registry 里 Linux 绝对路径
+`.js/.cjs/.mjs` → `node`；`.ps1` → `powershell.exe -File`；**无扩展名脚本按 shebang 判**
+（`#!/bin/sh`、`#!/usr/bin/env bash` → Git Bash；`#!/usr/bin/env python3` → python；
+`#!/usr/bin/env node` → node——覆盖 `tools/lean-ctx`、`tools/dispatch-guard`、
+`claude-seo`、`tools/scripts/chrome-nosandbox`、`impeccable` 等）；registry 里 Linux 绝对路径
 （`/usr/local/bin/xxx`、`/root/.local/bin/xxx`、`/opt/007-venv/bin/xxx`）按 basename 映射成
 Windows 命令名再 `LookPath`（`/root/super-agent-007/tools/scripts/ghidra-headless.sh` → `ghidra`，
-`lean-ctx-wrapper.sh` → `lean-ctx`，`tools/dispatch-guard` → `dispatch-guard`），映射不到 /
-命令不在 PATH 时探针明确失败（不把 Linux 路径坏条目当正常）。
+`lean-ctx-wrapper.sh` → `lean-ctx`），映射不到 / 命令不在 PATH 时探针明确失败（不把 Linux 路径坏条目当正常）。
+
+**仓库内相对 entry_point 解析**（阶段 5）：`tools/lean-ctx`、`tools/dispatch-guard`、
+`tools/scripts/*.sh|*.js`、`tools/seo-toolkit/claude-seo/scripts/claude-seo` 等相对路径不再依赖
+进程 cwd——`winenv.RepoRoot()` 按 ① 环境变量 `SUPER_AGENT_REPO_ROOT`（安装脚本写入 Machine 级）
+② 从 exe 目录向上 ≤6 级（含直接子目录扫描，覆盖 `X:\000777\sa007\bin` 与同级仓库）
+③ 从 cwd 向上逐级 的顺序解析仓库根（含 `tools/scripts` 与 `install` 的目录），不写死盘符。
+探针（cli + service）与执行（`winenv.AdaptArgv`）共用同一 `ResolveRepoPath` / `ScriptKind` 口径；
+`Load` 的 131:131 校验未放宽。
 
 ## 1. 39 个工具逐条适配表
 
@@ -69,7 +80,7 @@ Windows 命令名再 `LookPath`（`/root/super-agent-007/tools/scripts/ghidra-he
 |---|---|---|---|---|---|---|---|
 | 1 | agent-reach | fetch | 1.6.0 | winget 无 → `uv tool install git+https://github.com/Panniantong/agent-reach.git@v1.6.0` | `C:\tools\bin\agent-reach.exe` | `agent-reach help` | 原样用（uv 装） |
 | 2 | playwright | fetch | 1.64.1 | npm `playwright@1.64.1`（需 node）；浏览器 `npx playwright install chromium` | `node\node_modules\.bin\playwright.cmd`、`npx.cmd` | `playwright --version` | 原样用（.cmd） |
-| 3 | lightpanda | fetch | 1.1.0-nightly | **无 Windows 构建**（官方 nightly 仅 linux/macos） | — | `lightpanda version`（预期失败） | 不可用（WSL2/源码自建） |
+| 3 | lightpanda | fetch | 1.1.0-nightly | **无 Windows 官方构建** → 安装 `install\shims\lightpanda.cmd`（headless Chromium / `chrome-nosandbox.cmd` 替代） | `C:\sa007\bin\lightpanda.cmd` | `lightpanda version`（替代说明 + Chromium 版本） | replacement（兼容 shim，降级为 HTML DOM） |
 | 4 | scrapling | fetch | 0.5 | `uv tool install "scrapling[all]==0.5"` | `C:\tools\bin\scrapling.exe` | `scrapling --version` | 原样用（uv 装） |
 | 5 | httpx | fetch | 0.28.1 | `uv tool install "httpx[cli]==0.28.1"`（安装脚本写机器级 `PYTHONUTF8=1`，避免 GBK 管道下打印 emoji 崩溃） | `C:\tools\bin\httpx.exe` | `httpx --help` | 原样用（uv 装） |
 | 6 | yt-dlp | fetch | 2026.10.21 | GitHub release `yt-dlp.exe` 单文件 | `C:\tools\bin\yt-dlp.exe` | `yt-dlp --version` | 原样用 |
@@ -111,8 +122,9 @@ Windows 命令名再 `LookPath`（`/root/super-agent-007/tools/scripts/ghidra-he
 
 - 版本钉死以 Linux 口径为准；标记「版本随源 / 主版本不同」的项（curl、git、ffmpeg、java、magick、mpv、
   tesseract）在 `install-report.json` 里记录本机实际版本。Java 用 Adoptium API `latest/25/ga`（期望 25.0.5）。
-- `lightpanda` 无 Windows 二进制：registry 探针在 Windows 上失败，watchdog 标 broken、规划器自动剔除，
-  不会假装可用。
+- `lightpanda` 无 Windows 官方二进制：阶段 5 起用 `lightpanda.cmd` 兼容 shim 替代（headless Chromium
+  经 `chrome-nosandbox.cmd --dump-dom`），manifest 由 `unavailable` 改 `replacement`，`verify` 可跑通；
+  `--dump markdown/semantic_tree` 兼容接受但降级为 HTML DOM，`serve`/`mcp` 不支持（不假装是原版引擎）。
 - 3 个 SEO 脚本 + impeccable 来自私密种子（`scripts/seed-tools.sh` 恢复），公开源没有；缺种子时报表记 `skipped`。
 - 本机实测状态见 `L2-REPORT.md` 第 4 节（已实装验证 / 仅 DryRun / 未安装）。
 
@@ -197,3 +209,66 @@ playwright 浏览器 330MB、模型 639MB）均先 HEAD 测速，用 `curl.exe` 
 GitHub 直连不稳时回退 `ghfile.geekertao.top` / `gh-proxy.com` 镜像。`7zr.exe`（7-Zip 26.04，602KB）仅作
 ImageMagick/mpv 解压工具，未纳入 39 工具清单（位于临时下载目录，验收后已清理；系统 `tar.exe` 的
 libarchive 不支持 7z 的 LZMA 编码）。
+
+## 4. 旧 Linux registry 条目 Windows 化（阶段 5，2026-12-27）
+
+探针口径（`internal/registry.ProbeEntry` / `ProbeAll`）只查「入口存在 + 解释器可用」，阶段 5 做了三件事：
+① 把 14 条旧 Linux 入口改成 Windows 可解析（裸命令名走 PATH / 仓库内相对路径走 `winenv.RepoRoot()`）；
+② 无扩展名脚本（`lean-ctx`、`dispatch-guard`、`claude-seo`、`chrome-nosandbox` 等）按 shebang 判解释器；
+③ 7 条 `service` 相对路径（`tools/scripts/*`）不再依赖服务 cwd（System32），按仓库根解析，探针与
+`winenv.AdaptArgv` 执行口径一致。
+
+**探针前后（真实服务 `X:\000777\sa007-data`，启动日志）**
+
+| 指标 | 阶段 5 前（2026-12-26 22:57） | 阶段 5 后（2026-12-27 00:23） |
+| --- | --- | --- |
+| `watchdog check:` | 105 checked, **82 ok, 23 broken**, 26 skipped | 105 checked, **105 ok, 0 broken**, 26 skipped |
+| `registry probe:` | 71 checked, **48 ok, 23 failed** | 71 checked, **71 ok, 0 failed** |
+
+隔离实例（`install\seed-data` 拷贝 + 部署位置 `sa007\bin\super-agent.exe`，cwd=System32，
+**不设** `SUPER_AGENT_REPO_ROOT` 验证自动推导）：同样 105/105/0 broken、71/71/0 failed。
+
+**逐条（23 条原 broken）**
+
+| tool_id | 原 entry_point | 现 entry_point（call_type） | Windows 实现 / 安装方式 | 实测证据 |
+| --- | --- | --- | --- | --- |
+| auto-dotenv | `/usr/local/bin/dotenv` | `dotenv` | `uv tool install 'python-dotenv[cli]'` → `tools\bin\dotenv.exe` | `dotenv -f x.env list` → `FOO=bar` |
+| auto-htmldate | `/opt/007-venv/bin/htmldate` | `htmldate` | `uv tool install htmldate` → `tools\bin\htmldate.exe` | `htmldate -u http://127.0.0.1:8766/a.html` → `2024-05-01` |
+| auto-idna | `/usr/local/bin/idna` | `idna` | `uv tool install idna` → `tools\bin\idna.exe` | `idna münchen.de` → `xn--mnchen-3ya.de`；`idna -e 中文.tw` → `xn--fiq228c.tw` |
+| auto-jsonschema | `/usr/local/bin/jsonschema` | `jsonschema` | `uv tool install jsonschema` → `tools\bin\jsonschema.exe` | 合法实例 exit 0；非法实例 exit 1 |
+| auto-lean-ctx | `/root/.local/bin/lean-ctx` | `tools/lean-ctx` | 仓库内独立实现（python shebang，RepoRoot 解析） | `status` → `lean-ctx 007-standalone-1.0 OK` |
+| auto-markdown-it | `/usr/local/bin/markdown-it` | `markdown-it` | `npm install -g markdown-it`（15.2.1，node 全局 `.cmd`） | `--version` → `15.2.1`；stdin `# Title` → `<h1>Title</h1>` |
+| auto-trafilatura | `/opt/007-venv/bin/trafilatura` | `trafilatura` | `uv tool install trafilatura`（2.4.0）→ `tools\bin\trafilatura.exe` | `--version` → `Trafilatura 2.4.0 - Python 3.11.2`；`--input-dir` 抽出正文 |
+| auto-uvicorn | `/usr/local/bin/uvicorn` | `uvicorn` | `uv tool install uvicorn`（0.58.0）→ `tools\bin\uvicorn.exe` | `--version` → `Running uvicorn 0.58.0 with CPython 3.11.2 on Windows` |
+| auto-xray | `/usr/local/bin/xray` | `xray` | Xray-core 官方 `Xray-windows-64.zip` v26.12.22 → `tools\bin\xray.exe`（+`geoip.dat`/`geosite.dat`） | `xray version` → `Xray 26.12.22 ... windows/amd64` |
+| cap-ops-lean-ctx | `/root/super-agent-007/tools/scripts/lean-ctx-wrapper.sh` | `tools/lean-ctx` | 同上（不再走 Linux 包装器） | 同上；`-c "echo lean-ctx-run-ok"` → `lean-ctx-run-ok` |
+| cap-ops-dispatch-guard | `/root/super-agent-007/tools/dispatch-guard` | `tools/dispatch-guard` | python shebang → python（RepoRoot 解析） | `check ...` 可运行，gh 未认证时按设计 fail-closed exit 2 |
+| cap-seo-claude-seo | `tools/seo-toolkit/claude-seo/scripts/claude-seo` | 不变（相对仓库根） | bash shebang → Git Bash | `--help` OK；`doctor` → `Runtime: setup required`（托管 venv 未 setup，与 Linux 现状一致） |
+| cap-design-impeccable | `impeccable` | 不变（PATH） | `impeccable-windows-x64.exe`（engine-v0.1.16，sha256 `c7dfa884…8ccff2` 校验）→ `tools\bin\impeccable.exe` | `engine-probe` → `impeccable-engine 0.1.16`；`detect --json` → `[]` |
+| cap-ops-script-chrome-nosandbox | `tools/scripts/chrome-nosandbox`（service） | `chrome-nosandbox`（cli） | PATH 上的 `chrome-nosandbox.cmd`；并修复 `CHROME_PATH` 指向自身时的 setlocal 递归 | `--dump-dom file:///…` → 渲染后 DOM |
+| cap-fetch-lightpanda | `lightpanda` | 不变（PATH） | `lightpanda.cmd` 兼容 shim（`install\shims\lightpanda.cmd` → `sa007\bin`） | `version` → `Chromium 156.0.8078.4`；`fetch http://127.0.0.1:8765/...` → DOM 含 JS 渲染结果，exit 0 |
+| cap-fetch-tvly | `tvly` | 不变（PATH） | `npm install -g @tavily/cli`（1.0.2）→ node 全局 `tvly.cmd` | `tvly --status` → `tavily v1.0.2 / Authenticated via TAVILY_API_KEY` |
+| cap-code-run-audit | `tools/scripts/run-audit.sh`（service） | 不变 | RepoRoot 解析 → Git Bash | 无参 → 用法提示 exit 2 |
+| cap-ops-script-cap-drift | `tools/scripts/cap-drift.sh`（service） | 不变 | 同上 | 输出能力漂移报告 |
+| cap-ops-script-cap-scan | `tools/scripts/cap-scan.sh`（service） | 不变 | 同上 | 输出扫描报告 |
+| cap-ops-script-chrome-cdp | `tools/scripts/chrome-cdp.sh`（service） | 不变 | 同上；脚本内补 Windows chromium 发现（`CHROME_EXE` / `PLAYWRIGHT_BROWSERS_PATH` 下 `chrome-win*/chrome.exe`，`cygpath` 转 profile 路径） | `CDP_PORT=9333` → `OK: CDP ready`；`/json/version` → `Chrome/156.0.8078.4` |
+| cap-ops-script-inventory | `tools/scripts/inventory.sh`（service） | 不变 | 同上 | 运行 exit 0，写出 `data/state/inventory/raw-*.txt`（Linux 专属小节为空） |
+| cap-ops-script-inventory2 | `tools/scripts/inventory2.sh`（service） | 不变 | 同上 | 运行 exit 0，写出 `raw-full-*.txt`（`/root/...` 小节缺失） |
+| cap-ops-script-totp | `tools/scripts/totp.js`（service） | 不变 | RepoRoot 解析 → node | `require` + `current(secret, 1700000000)` → `{step: 28333333, digits: 5, code: '73932'}` |
+
+**新增环境变量（Machine 级，已写入 `X:\000777\env-snapshot.json` 与仓库 `install\env-snapshot.json`）**
+
+- `SUPER_AGENT_REPO_ROOT=<仓库根>`：`winenv.RepoRoot()` 的显式覆盖；未设时自动从 exe 目录 / cwd 推导。
+- `IMPECCABLE_SKILL_DIR=<仓库>\tools\skills\impeccable`：impeccable 引擎的 skill 目录（可选）。
+
+**新增/变更 shim 与安装物（均在 X: 持久层，无盘符写死在代码/registry）**
+
+- `install\shims\lightpanda.cmd`（模板）→ `X:\000777\sa007\bin\lightpanda.cmd`；`install\windows-tools.json` 的
+  lightpanda 改 `method=replacement` / `adapt=replacement` / `verify=lightpanda version`，`install-007.ps1` 新增
+  `replacement` 分支复制模板到 `InstallDir\bin`。
+- `X:\000777\sa007\bin\chrome-nosandbox.cmd` 与 `install-007.ps1` 生成模板：`CHROME_PATH` 指向自身时跳过（修递归）。
+- `X:\000777\tools\bin\`：`dotenv.exe` `htmldate.exe` `idna.exe` `jsonschema.exe` `trafilatura.exe` `uvicorn.exe`
+  （uv tool，venv 在 `X:\000777\tools\uv-tools\<name>`）、`xray.exe` + `geoip.dat` / `geosite.dat`、`impeccable.exe`；
+  node 全局：`markdown-it.cmd`、`tvly.cmd`（`X:\000777\tools\node\node-v22.23.4-win-x64`）。
+- 注意：这 9 个自动扫描 CLI 以及 tvly / impeccable 引擎不在 39 项 `windows-tools.json` 清单里，
+  39 项口径未变；新机重装后需按上表重跑 `uv tool install` / `npm -g` / 下载 xray、impeccable 二进制（本节为记录）。
