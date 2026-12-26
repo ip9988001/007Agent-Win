@@ -344,7 +344,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 `
 
 全部模块已在 Debian 12 服务器上验证通过：编译、单元测试、真实端到端、崩溃重放、快慢车道、记忆精炼与备份均已实测跑通。README 里的每一个数字都有实测来源，没有估算充数。
 
-Windows 原生：`go build`（windows/amd64 + linux/amd64）、`go vet`、`go test ./... -count=1`（23 个有测试包全绿）、`verify-windows.ps1`（25 项 PASS / 0 FAIL）；临时服务注册→启动→WebUI 200→优雅停止→删除、临时计划任务触发（heartbeat/ledger backup/watchdog/selfevolve）、坏 exe 升级自动回滚均在隔离目录实跑通过（未重启机器，真机重启后的自启恢复待确认，见 `L3-REPORT.md`）。
+Windows 原生：`go build`（windows/amd64 + linux/amd64）、`go vet`、`go test ./... -count=1`（23 个有测试包全绿）、`verify-windows.ps1`（25 项 PASS / 0 FAIL）；临时服务注册→启动→WebUI 200→优雅停止→删除、临时计划任务触发（heartbeat/ledger backup/watchdog/selfevolve）、坏 exe 升级自动回滚均在隔离目录实跑通过（未重启机器，真机重启后的自启恢复待确认，见 `L3-REPORT.md`）。一行式 bootstrap 已用与 Release 同构的 zip（`git archive HEAD` + ldflags 内置 PROMPT_KEY 的 `bin/super-agent.exe`）在免 Go、免 PROMPT_KEY 环境下实跑通过：`GET /`、`/sessions` 200、`registry ready: 131 entries`、`gateway ready`，占位 `DEEPSEEK_API_KEY` 可过非 shadow 启动校验（详见 `STATUS.md` §7）。
 
 ## 开源说明
 

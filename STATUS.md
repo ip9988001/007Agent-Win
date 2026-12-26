@@ -244,3 +244,63 @@ Remove-Item Env:GOOS,Env:GOARCH
 - 默认 C: 布局的 `-DryRun` 是在本机（已装 X: 布局）上跑的：`restore-session -Check` 里的服务/任务/Ollama 判定读的是本机现网状态，所以显示 OK；env/PATH 的 18 项 MISSING 才是标准 C: 机器“尚未安装”的真实预期。
 - 未在干净的标准 C: 机器上做过真实安装（只用 `-DryRun` 验证默认布局），真机首次安装与重启自启仍待确认。
 - 文档里 `RECOVERY.md` / `install/TOOLS-WINDOWS.md` 仍保留 X: 路径（已标注本机示例）。
+
+## 七、阶段 8：PROMPT_KEY 1b（编译内置）+ 一行式 bootstrap + Release 流水线（2026-12-27）
+
+目标：Release 预编译版让终端用户**免 Go / 免 Git / 免 PROMPT_KEY**——CI 用仓库 Secret `PROMPT_KEY` 通过 `-ldflags -X` 注入包级兜底变量，一行式 `install.ps1` 下载 Release zip 并完成安装。
+
+### 7.1 提交
+
+| commit | 说明 |
+| --- | --- |
+| `04348fd` | feat(prompt): builtin PROMPT_KEY fallback via ldflags (1b) |
+| `275d846` | feat(win): one-line install.ps1 bootstrap + release packaging support |
+| `2ea50bf` | ci: GitHub Actions release workflow for windows build |
+| `6e32bdf` | docs: release & one-line install guide |
+| `95e4cac` | ci(release): guard optional ctxread build, ensure install.ps1 ships in package |
+| `ac2b4b6` | fix(install): bootstrap child-script invocation captures exit code without polluting output |
+| `6e39588` | ci(release): package zip with bsdtar for forward-slash entries |
+
+### 7.2 改了什么
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/prompt/prompt.go` | 新增 `var builtinPromptKey string`（可被 `-ldflags -X 007-super-agent/internal/prompt.builtinPromptKey=...` 注入）、`resolvePromptKey()`（环境变量 `PROMPT_KEY` 优先 → 空则回退内置值）、`decryptAll(pass)`（纯函数，不碰包级状态）；`load()` 改为 `decryptAll(resolvePromptKey())`，两者都空时错误文本保持 `prompt: 缺少 PROMPT_KEY，无法解密内置提示词资产`；环境变量给了错值不回退内置值（env 优先语义不变） |
+| `internal/prompt/builtin_key_test.go`（新） | 5 个用例，不依赖真实 key：空 env + 空内置 → 原错误文本；env 空白 → 回退内置；env 非空 → 覆盖内置；内置错 key → `解密 … 失败（PROMPT_KEY 不匹配？）`；env 错 key → 不回退内置 |
+| `scripts/seal-prompts/main.go` | 顶部注释补 Release 构建的 ldflags 注入方式、CI Secret 用法、重封资产后须同步换 Secret |
+| `install/install-007.ps1` | 新增 `-PrebuiltExe <path>` / `-ForceBuild`；`Build-Component` 改为预编译优先：`-PrebuiltExe` > 脚本目录 `bin\<exe>`（Release 包）→ 复制到 `<InstallDir>\bin\`，不调用 `go build`；两者都没有才 `go build`；无 Go 且无预编译 → 明确中文 `[FAIL]` 并 exit 1；可选 `ctxread.exe` 缺 Go 时记 `skipped`（仓库无 `cmd/ctxread`）；`.env` 模板把 `PROMPT_KEY` 行改为注释（Release 内置无需填，源码构建取消注释） |
+| `install-windows.ps1` | 参数块同步 `-PrebuiltExe` / `-ForceBuild`（`$PSBoundParameters` 原样透传）；帮助文本补预编译用法 |
+| `install.ps1`（新，仓库根） | 一行式 bootstrap：UAC 自提权（`-File` 用原脚本+原参数；`irm…|iex` 无路径时从 `raw.githubusercontent.com/<Repo>/main/install.ps1` 重取，`-NoElevate`/`-DryRun` 不弹）→ 取包（`-ReleaseZipPath` / `-ReleaseZipUrl` / `api.github.com/.../releases/latest` 找 `007Agent-Win-win64.zip` / 固定回退 `releases/download/v1.0.0/...`）→ 解压 `%TEMP%\007Agent-Win-<guid>`（ZipFile，失败回退 tar.exe）→ 调包内 `install-windows.ps1`（`-SkipOllama`，自动复用预编译 exe）→ `.env` 单键改写（`PROMPT_KEY` 仅在 `-PromptKey`/环境已有真值时写；旧的占位行自动移除；`DEEPSEEK_API_KEY` 优先级 `-DeepSeekApiKey` > `$env:DEEPSEEK_API_KEY` > 交互输入 > 已有真值 > `sk-placeholder-set-in-webui`；值不打印）→ Ollama（`install-ollama.ps1`，`-SkipOllama` 跳过）→ 服务 / 计划任务（`-SkipService` / `-SkipTasks`）→ 等 `http://127.0.0.1:6262/` 200（`-Listen` 可覆盖）→ 清理 temp；子脚本经独立 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File` 进程调用并取真实退出码 |
+| `.github/workflows/release.yml`（新；`ci.yml` 保留） | 触发 `push.tags: ['v*']` + `workflow_dispatch`；`permissions: contents: write`；`windows-latest` + `setup-go(go-version-file: go.mod)`；`go build -ldflags "-s -w -X 007-super-agent/internal/prompt.builtinPromptKey=$env:PROMPT_KEY" -o dist/super-agent.exe ./cmd/super-agent`（Secret 经 step env 传入，缺 Secret 打 `::warning` 并以 `-s -w` 退化构建，`RELEASE-WIN64.txt` 记 `builtin_prompt_key=no`）；`git archive HEAD` 工作树 + `bin/super-agent.exe`（+ 可选 `ctxread.exe`）+ `RELEASE-WIN64.txt`（version/tag/commit/built_at/builtin_prompt_key，不含 key）→ `tar.exe -a -c -f` 打 zip（顶层 `007Agent-Win-win64/`）→ `softprops/action-gh-release@v2`（`files: dist/007Agent-Win-win64.zip`、`generate_release_notes: true`；dispatch 走 prerelease `v0.0.0-dev-build<N>`） |
+| `README.md` | 新增「一行式安装（Release 预编译版：免 Go / 免 Git / 免 PROMPT_KEY）」：`irm https://raw.githubusercontent.com/<owner>/007Agent-Win/main/install.ps1 | iex`（`<owner>` 占位说明）、本地 `-ReleaseZipPath` 用法、密钥处理表、bootstrap 参数表、Release 包内容；原克隆安装节改称「源码安装（Go 1.26+）」并注明源码构建仍需 `PROMPT_KEY`；参数表补 `install.ps1` / `-PrebuiltExe` / `-ForceBuild` |
+| `PUBLISHING.md` | 新增 §6 发布流程：配置 Secret `PROMPT_KEY`（`gh secret set` 或网页）、推 main、打 tag `v1.0.0` 触发 `release.yml`、替换 `install.ps1` 的 `OWNER` 占位、一行式验收清单；fork/源码构建仍需自身 `PROMPT_KEY`；ldflags 明文妥协说明 |
+
+### 7.3 本地端到端冒烟（`C:\_e2e8`，未 push、未动 main、未重启、未动生产服务/任务）
+
+- **构造 release 同构包**：`git archive HEAD`（5450 zip entries）+ `bin/super-agent.exe`（13,627,904 bytes，`-ldflags "-s -w -X ...builtinPromptKey=$env:E2E_PK"`，key 从 `X:\000777\super-agent.env` 进程内读入、未打印）+ `RELEASE-WIN64.txt`（`builtin_prompt_key=yes`）；`tar.exe -a -c -f` → `007Agent-Win-win64.zip` 58.4 MB，顶层 `007Agent-Win-win64/`，无 `.git`。
+- **免 Go 环境**：PATH 去掉 `X:\000777\tools\go\bin`（`where go` 为空）、进程 env 清空 `PROMPT_KEY` / `DEEPSEEK_API_KEY`，运行：
+  `install.ps1 -ReleaseZipPath C:\_e2e8\007Agent-Win-win64.zip -InstallDir C:\_e2e8\sa007 -ToolsDir C:\_e2e8\tools -DataDir C:\_e2e8\data -EnvFile C:\_e2e8\sa007.env -PlaywrightDir C:\_e2e8\ms-playwright -SkipOllama -SkipService -SkipTasks -SkipKeys -NoElevate -Tools core -NonInteractive`
+  → **exit 0，65s**：`super-agent.exe prebuilt ok 13627904 bytes 预编译复制 …（未调用 go build）`（sha256 与构建产物一致 `9CE7F905…FBC66`）；`ctxread.exe skipped`；种子 `131:131`（复制 143 文件）；core 工具 10 项 = present 8 / installed 2（node 34.0MB、gitleaks 8.0MB）；PowerShell 直方图 installed 2 / ok 3 / present 8 / skipped 1，`[RESULT] DONE（14 项记录，0 项需关注）`。**首轮**曾暴露 bootstrap 子脚本退出码捕获 bug（子进程 stdout 混入返回值 → 误判 `install-windows.ps1 退出码 <整段输出>`），修于 `ac2b4b6` 后重跑通过。
+  **幂等重跑**：exit 0，44s，exe sha256 不变，`.env` 不重复行，`%TEMP%\007Agent-Win-*` 清理为 0。
+- **`.env`**：`DEEPSEEK_API_KEY=sk-placeholder-set-in-webui`（27 字符）已写入；`PROMPT_KEY` 只有注释行（`^\s*PROMPT_KEY\s*=` 计数 0）。
+- **免 PROMPT_KEY 启动**（`SUPER_AGENT_ENV/SUPER_AGENT_ENV_FILE` 指向临时 env；进程 env 无 `PROMPT_KEY`/`DEEPSEEK_API_KEY`）：
+  - shadow @ `127.0.0.1:6298`（`--shadow` + `ALLOW_SHADOW=1`，否则 exe 按设计拒启 `refusing to start in production`）：`GET /` **200**（76,975 bytes）、`GET /sessions` **200** `[]`；日志 `registry ready: 131 entries`、`llm ready: model=deepseek-flash (key found, value never logged)`（占位 key 过校验）、`gateway ready: listening 127.0.0.1:6298`。
+  - **非 shadow**（无 `--shadow`）@ `127.0.0.1:6298`：`GET /` **200**、`/sessions` **200**；日志 `config ready: … shadow=false`、`registry ready: 131 entries`、`llm ready: … (key found, value never logged)`、`agent ready: worker=deepseek-flash shadow=false`、`gateway ready: listening 127.0.0.1:6298`；未 `POST /wake`，无模型请求。
+- **普通 `go build`（不注入 ldflags）对照**：无 `PROMPT_KEY` → **exit 1**，stderr `prompt assets: prompt: 缺少 PROMPT_KEY，无法解密内置提示词资产`；env 设 `PROMPT_KEY=<真值>`（静默读入）→ 启动成功，`GET /` **200**、`registry ready: 131 entries`、`gateway ready`（行为与 1b 前一致）。
+- **清理**：临时 exe 全停（6297/6298 无监听，无 `C:\_e2e8\*` 残留进程）；Machine/User 环境变量按安装前快照恢复后 **diff=0**（`SUPER_AGENT_ENV` 回到 `X:\000777\super-agent.env`）；`C:\_e2e8` 与 `%TEMP%` 临时物已删；生产复核：`6262` **200**、`11434/api/tags` **200**、7 个 sa007 任务、`super-agent` 服务 **RUNNING**。
+
+### 7.4 回归
+
+- `go build ./...`（windows/amd64）exit 0；`GOOS=linux go build ./...` exit 0；`go vet ./...` exit 0；`go test ./... -count=1` **23 包 ok / 0 FAIL**（含 `internal/prompt` 新增 5 用例）。
+- `verify-windows.ps1 -InstallDir X:\000777\sa007 -ToolsDir X:\000777\tools -DataDir X:\000777\sa007-data -EnvFile X:\000777\super-agent.env` → **25 PASS / 0 FAIL**，`[VERIFY RESULT] PASS`。
+- 本轮改/新增 3 个 `.ps1`（`install.ps1`、`install-windows.ps1`、`install/install-007.ps1`）均 UTF-8 with BOM + PowerShell 5.1 AST 0 错；已核对提交进 git 的 blob 前 3 字节为 `EF BB BF`。
+- `.github/workflows/release.yml` 用 PyYAML 解析通过（jobs/steps/触发事件正常）；**未**在 GitHub Actions 实跑（本机 `gh` 未登录、未 push）。
+
+### 7.5 遗留 / 风险
+
+- `<owner>` 占位：`install.ps1` 的 `-Repo` 默认仍是 `OWNER/007Agent-Win`，README 一行式 URL 仍是 `<owner>`；上线前替换（或调用时 `-Repo` 传入）。
+- 仓库 Secret `PROMPT_KEY` 尚未配置（需在有 push 权限的机器上 `gh secret set PROMPT_KEY`）；`release.yml` 只做了本地同构演练（同命令、同打包结构、同 Secret 注入方式），Actions 真跑待首次打 tag。
+- ldflags `-X` 注入的 key 以明文字符串存在于 exe（Go 链接器的已知妥协，任务里已注明可接受）：Release 资产只应发到受控仓库；轮换 key 需重封资产 + 更新 Secret + 新 tag。
+- bootstrap 的「服务 / 计划任务 / 就绪探测 / Ollama」分支在 e2e 里用 `-SkipService -SkipTasks -SkipOllama` 跳过（前三者在 L3 已验证，bootstrap 只做参数透传；本机已有 Ollama 11434，未重装 ≈2GB）。
+- `install-007.ps1` 默认优先复用 `bin\super-agent.exe`：源码开发改完代码后重装需加 `-ForceBuild`（README 已写）。
+- 24 个第三方脚本（`tools\seo-toolkit\...`、`tools-seed\seo-toolkit\...` 的 `*.ps1`，纯英文、上游原样）原本无 BOM，本轮未改；AST 均 0 错。
