@@ -419,4 +419,15 @@ Remove-Item Env:GOOS,Env:GOARCH
 
 ### 9.4 发版与线上验收（v1.0.2）
 
-（发版进行中，完成后回填 Actions run、Release 资产大小/SHA256 与真实 Setup.exe 的 `C:\_e2e11b` 隔离验收结果。）
+- **提交与标签**：`feat/windows-native` 上 3 个提交：`85222f4` feat(installer)、`02c8612` ci(release)、`01a3398` docs；`git checkout main` → `git merge --ff-only feat/windows-native`（`c72e040..01a3398`）→ push main；annotated tag `v1.0.2` 指向 `01a3398` → push tag。remote 使用 `git -c credential.helper="!gh auth git-credential"`，`GH_TOKEN` 只在每个 pwsh 进程内设置，未打印/未写入 git config。
+- **Actions**（全部 `completed success`）：
+  - release / push v1.0.2：run `52007466081`（110s）https://github.com/ip9988001/007Agent-Win/actions/runs/52007466081
+  - ci / push v1.0.2（ubuntu-latest + windows-latest）：run `52007466084`（152s）https://github.com/ip9988001/007Agent-Win/actions/runs/52007466084
+  - ci / push main（ubuntu-latest + windows-latest）：run `52007430528`（145s）https://github.com/ip9988001/007Agent-Win/actions/runs/52007430528
+- **Release**：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.2 （非 draft / 非 prerelease），两个资产：
+  - `007Agent-Win-win64.zip`：61,044,497 bytes，sha256 `d41f02ab710da9f631dc332322d4131311c485f843d2bc2e7f269eea5212b665`（GitHub digest 一致）；原有 zip 与一行式入口保留。
+  - `007Agent-Win-Setup.exe`：61,343,178 bytes，sha256 `ec220cfcdb6b908e4a9ef7fa7c4164d4f54f81c7e755540ef8e00c1c84befd51`（下载到 `X:\000777\dl\release-check\` 的本地文件实测 SHA256 与 GitHub digest 一致）；无 Authenticode 签名（`NotSigned`）。
+- **真实 Setup.exe 线上隔离验收（`C:\_e2e11b`）**：用 Release 下载的真实 Setup.exe 静默安装（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\_e2e11b\sa007 /Tools=core /Workspace=C:\_e2e11b\workspace /ToolsDir=C:\_e2e11b\tools /DataDir=C:\_e2e11b\data /EnvFile=C:\_e2e11b\sa007.env /PlaywrightDir=C:\_e2e11b\ms-playwright /SkipOllama /SkipService /SkipTasks /SkipKeys /NoOpen`）→ **exit 0，193.4s**；`{app}\bin\super-agent.exe`、`{app}\repo\install\install-007.ps1`（`tools\scripts` 19 项、`install` 17 项）存在，无 `unins000.exe`，`%TEMP%` 无 `007Agent-Win-*`/`is-*.tmp` 残留；`.env`：`DATA_DIR=C:\_e2e11b\data`、`WORKSPACE_DIR=C:\_e2e11b\workspace`、`WORKSPACE_STRICT=1`、`DEEPSEEK_API_KEY=sk-placeholder-set-in-webui`、无 `PROMPT_KEY`；`RELEASE-WIN64.txt`：`version=v1.0.2`、`commit=01a3398175c105f9c7a2b1804e22b00fec11140e`、`builtin_prompt_key=yes`。工具状态 `ok=3 / skipped=1 / present=2 / installed=7 / failed=1`（唯一 failed=python3，同上本机 PythonCore 注册表原因）。
+- **真实 exe 实例（端口 6294）**：使用线上安装后的 exe，无 `PROMPT_KEY` 进程 env、DEEPSEEK 占位，刷新 Machine+User PATH 后启动：`GET /` **200**（78,382 bytes）、`GET /sessions` **200** `[]`；日志 `workspace ready: dir=C:\_e2e11b\workspace strict=true ...`、`registry ready: 131 entries`、`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`、`registry probe: 71 checked, 71 ok, 0 failed`、`llm ready`、`agent ready`、`gateway ready: listening 127.0.0.1:6294`；停止后 6294 无监听。
+- **清理与生产复核**：Machine 13 个值变化、User 0 个值变化，按安装前快照恢复后逐项比对 **machine_mismatch=0 / user_mismatch=0**；`C:\_e2e11b` 已删除、`%TEMP%` 无残留、6294 无监听；生产 `super-agent` 服务 **Running**、`GET http://127.0.0.1:6262/` **200**、`GET http://127.0.0.1:11434/api/tags` **200**、7 个 `sa007` 任务仍在；未重启机器。
+- **遗留/注意**：① Setup.exe 未做 Authenticode 签名，SmartScreen 可能提示“未知发布者”；② `Uninstallable=no`，不生成 Inno 卸载器，卸载用项目脚本；③ `/DeepSeekKey=` 会出现在进程命令行，日常请用向导密码框或 WebUI；④ 本轮发版用 GitHub PAT 已只在进程 env 使用，完成后按约定轮换。
