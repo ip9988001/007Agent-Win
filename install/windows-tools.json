@@ -295,7 +295,7 @@
       "url": "https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe",
       "dest": "Tesseract-OCR", "exe_args": ["/S"], "nsis_dest": true,
       "bin": ["tesseract.exe"], "verify": "tesseract --version", "adapt": "native",
-      "adapt_note": "有 winget 时可 winget 装；无 winget 走 GitHub UB-Mannheim v5.4.0.20240606 NSIS 安装器：/S 静默，/D=<ToolsDir>\\Tesseract-OCR 作为最后一个参数且不加引号，装进 X: 持久目录（默认 C:\\Program Files 会随盘还原丢失）。"
+      "adapt_note": "有 winget 时可 winget 装；无 winget 走 GitHub UB-Mannheim v5.4.0.20240606 NSIS 安装器：/S 静默，/D=<ToolsDir>\\Tesseract-OCR 作为最后一个参数且不加引号，装进 -ToolsDir 指定的工具目录（默认 C:\\tools，可参数覆盖）。"
     },
     {
       "name": "magick", "title": "ImageMagick", "category": "runtime",

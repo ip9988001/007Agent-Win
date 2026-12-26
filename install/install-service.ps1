@@ -25,6 +25,7 @@
 .PARAMETER ExePath        exe 路径，默认 <InstallDir>\bin\super-agent.exe。
 .PARAMETER DataDir        数据目录，默认 %ProgramData%\super-agent\data（写进 binPath 的 --data-dir）。
 .PARAMETER EnvFile        .env 路径，默认 %ProgramData%\super-agent\.env（写进服务 Environment SUPER_AGENT_ENV）。
+.PARAMETER ToolsDir       工具根目录（用于探测 Git Bash：<ToolsDir>\PortableGit），默认 C:\tools。
 .PARAMETER Listen         可选 --listen 监听地址（覆盖配置）。
 .PARAMETER ServiceAccount LocalSystem（默认）/ LocalService / NetworkService / 自定义账户。
 .PARAMETER ServicePassword 自定义账户密码。
@@ -47,6 +48,7 @@ param(
   [string]$ExePath = '',
   [string]$DataDir = '',
   [string]$EnvFile = '',
+  [string]$ToolsDir = 'C:\tools',
   [string]$Listen = '',
   [string]$ServiceAccount = 'LocalSystem',
   [string]$ServicePassword = '',
@@ -111,7 +113,8 @@ function Find-GitBash {
     $cands += (Join-Path $gitRoot 'usr\bin\bash.exe')
   }
   if ($env:ProgramFiles) { $cands += (Join-Path $env:ProgramFiles 'Git\bin\bash.exe') }
-  $cands += @('C:\tools\PortableGit\bin\bash.exe')
+  # 可移植 Git Bash：<ToolsDir>\PortableGit（ToolsDir 默认 C:\tools，可 -ToolsDir 覆盖）。
+  if ($ToolsDir) { $cands += (Join-Path $ToolsDir 'PortableGit\bin\bash.exe') }
   foreach ($c in $cands) {
     if ($c -and (Test-Path $c)) { return $c }
   }

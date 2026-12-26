@@ -33,6 +33,19 @@
 
 .PARAMETER InstallDir
   组件安装目录（用于寻找已有工具/写辅助文件），默认 C:\sa007。
+
+.PARAMETER OllamaDir
+  Ollama 安装目录（优先在此找 ollama.exe）。默认 %LOCALAPPDATA%\Programs\Ollama。
+
+.PARAMETER OllamaModelsDir
+  共享模型目录（写入 OLLAMA_MODELS，并烘进 ollama-serve.cmd）。
+  默认 %ProgramData%\super-agent\ollama-models。
+
+.PARAMETER TaskName
+  开机自启计划任务名，默认 sa007-ollama。
+
+.PARAMETER WrapperDir
+  ollama-serve.cmd 所在目录，默认与 -OllamaDir 相同。
 #>
 [CmdletBinding()]
 param(
@@ -40,7 +53,11 @@ param(
   [string]$OllamaUrl = 'http://127.0.0.1:11434',
   [switch]$DryRun,
   [switch]$SkipAutostart,
-  [string]$InstallDir = 'C:\sa007'
+  [string]$InstallDir = 'C:\sa007',
+  [string]$OllamaDir = '',
+  [string]$OllamaModelsDir = '',
+  [string]$TaskName = 'sa007-ollama',
+  [string]$WrapperDir = ''
 )
 
 Set-StrictMode -Version 2.0
@@ -51,6 +68,12 @@ try {
 } catch { }
 
 $OllamaUrl = $OllamaUrl.TrimEnd('/')
+# 默认值 = Windows 标准 C: 位置；全部可由参数覆盖。
+$localBase = $env:LOCALAPPDATA
+if (-not $localBase) { $localBase = Join-Path $env:USERPROFILE 'AppData\Local' }
+if (-not $OllamaDir) { $OllamaDir = Join-Path $localBase 'Programs\Ollama' }
+if (-not $OllamaModelsDir) { $OllamaModelsDir = Join-Path $env:ProgramData 'super-agent\ollama-models' }
+if (-not $WrapperDir) { $WrapperDir = $OllamaDir }
 $script:IsAdmin = $false
 try { $script:IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch { }
 
@@ -83,6 +106,9 @@ function Invoke-Proc2 {
 }
 
 function Get-OllamaExe {
+  # 先看 -OllamaDir（默认 %LOCALAPPDATA%\Programs\Ollama）里是否已有 ollama.exe。
+  $explicit = Join-Path $OllamaDir 'ollama.exe'
+  if (Test-Path $explicit) { return $explicit }
   $c = Get-Command 'ollama' -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -and ($_.Source -notmatch '\\WindowsApps\\') } | Select-Object -First 1
   if ($c) { return $c.Source }
   $cands = @()
@@ -119,6 +145,7 @@ function Get-EmbedSmoke {
 
 Write-Host '============================================================'
 Write-Host (" Ollama 本地 embedding 接入 · model={0} url={1} DryRun={2}" -f $Model, $OllamaUrl, [bool]$DryRun)
+Write-Host (" OllamaDir={0}  OllamaModelsDir={1}  Task={2}  WrapperDir={3}" -f $OllamaDir, $OllamaModelsDir, $TaskName, $WrapperDir)
 Write-Host '============================================================'
 
 $exe = Get-OllamaExe
@@ -131,7 +158,7 @@ if ($DryRun) {
   Write-Info2 ("DryRun: 若服务未监听，将启动 `ollama serve` 并等待 {0}/api/tags" -f $OllamaUrl)
   Write-Info2 ("DryRun: 将执行 ollama pull {0}" -f $Model)
   if (-not $SkipAutostart) {
-    if ($script:IsAdmin) { Write-Info2 "DryRun: 将创建计划任务 sa007-ollama（ONSTART / RU SYSTEM）运行 ollama serve" }
+    if ($script:IsAdmin) { Write-Info2 ("DryRun: 将创建计划任务 {0}（ONSTART / RU SYSTEM）运行 {1}\ollama-serve.cmd（OLLAMA_MODELS={2}）" -f $TaskName, $WrapperDir, $OllamaModelsDir) }
     else { Write-Info2 "DryRun: 非管理员，无法建 ONSTART SYSTEM 任务；将依赖 Ollama 的当前用户登录自启并提示" }
   }
   Write-Info2 ("DryRun: 将 POST {0}/api/embed 验证 embeddings[0] 非空并打印维度" -f $OllamaUrl)
@@ -155,19 +182,13 @@ if (-not $exe) {
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $url = 'https://ollama.com/download/OllamaSetup.exe'
     Write-Info2 "下载官方安装器 $url ..."
-    $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
     $dlOk = $false
-    if ($curl) {
-      $r = Invoke-Proc2 -FilePath $curl.Source -Arguments @('-fL', '--retry', '3', '--connect-timeout', '20', '--max-time', '3000', '-sS', '-o', $dl, $url) -TimeoutSec 3200
-      if ($r.ExitCode -eq 0 -and (Test-Path $dl)) { $dlOk = $true }
-    }
-    if (-not $dlOk) {
-      try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $url -OutFile $dl -UseBasicParsing -TimeoutSec 3000
-        if (Test-Path $dl) { $dlOk = $true }
-      } catch { Write-Warn3 "下载失败：$($_.Exception.Message)" }
-    }
+    # 统一用 .NET/IWR 下载（部分机器上 curl -o 写盘报 exit 23）。
+    try {
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      Invoke-WebRequest -Uri $url -OutFile $dl -UseBasicParsing -TimeoutSec 3000
+      if ((Test-Path $dl) -and ((Get-Item $dl).Length -gt 0)) { $dlOk = $true }
+    } catch { Write-Warn3 "下载失败：$($_.Exception.Message)" }
     if ($dlOk) {
       Write-Info2 '静默安装 OllamaSetup.exe ...'
       $r = Invoke-Proc2 -FilePath $dl -Arguments @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-') -TimeoutSec 1800
@@ -205,7 +226,7 @@ if ($script:IsAdmin -and $exe) {
 }
 
 # 2. 共享模型目录（计划任务以 SYSTEM 跑时也能用到同一份模型）
-$modelsDir = Join-Path $env:ProgramData 'super-agent\ollama-models'
+$modelsDir = $OllamaModelsDir
 if ($script:IsAdmin) {
   try {
     if (-not (Test-Path $modelsDir)) { New-Item -ItemType Directory -Path $modelsDir -Force | Out-Null }
@@ -241,7 +262,7 @@ if ($r.ExitCode -ne 0) {
 # 5. 开机自启（无登录可用）
 if (-not $SkipAutostart) {
   if ($script:IsAdmin) {
-    $taskCmd = Join-Path $env:ProgramData 'super-agent\bin\ollama-serve.cmd'
+    $taskCmd = Join-Path $WrapperDir 'ollama-serve.cmd'
     $taskCmdDir = Split-Path -Parent $taskCmd
     if (-not (Test-Path $taskCmdDir)) { New-Item -ItemType Directory -Path $taskCmdDir -Force | Out-Null }
     $cmdBody = "@echo off`r`nset `"OLLAMA_HOST=127.0.0.1:11434`"`r`nset `"OLLAMA_MODELS=$modelsDir`"`r`n`"$exe`" serve`r`n"
@@ -249,8 +270,8 @@ if (-not $SkipAutostart) {
     $sc = Get-Command 'schtasks.exe' -ErrorAction SilentlyContinue
     if ($sc) {
       $tr = '"' + $taskCmd + '"'
-      $r = Invoke-Proc2 -FilePath $sc.Source -Arguments @('/Create', '/TN', 'sa007-ollama', '/TR', $tr, '/SC', 'ONSTART', '/RU', 'SYSTEM', '/RL', 'HIGHEST', '/F') -TimeoutSec 60
-      if ($r.ExitCode -eq 0) { Write-Ok2 '已创建计划任务 sa007-ollama（ONSTART / SYSTEM，无登录也运行）' }
+      $r = Invoke-Proc2 -FilePath $sc.Source -Arguments @('/Create', '/TN', $TaskName, '/TR', $tr, '/SC', 'ONSTART', '/RU', 'SYSTEM', '/RL', 'HIGHEST', '/F') -TimeoutSec 60
+      if ($r.ExitCode -eq 0) { Write-Ok2 ("已创建计划任务 {0}（ONSTART / SYSTEM，无登录也运行）：{1}" -f $TaskName, $taskCmd) }
       else { Write-Warn3 "创建计划任务失败 exit=$($r.ExitCode)：$($r.Err.Trim())；依赖 Ollama 自身登录自启" }
     }
   } else {

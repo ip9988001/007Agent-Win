@@ -45,10 +45,38 @@
 .PARAMETER EnvFile
   .env 路径。默认 %ProgramData%\super-agent\.env。
 
+.PARAMETER PlaywrightDir
+  Playwright 浏览器目录（写入 PLAYWRIGHT_BROWSERS_PATH，并烘进 chrome-nosandbox.cmd）。
+  默认 %LOCALAPPDATA%\ms-playwright。
+
+.PARAMETER OllamaDir
+  Ollama 安装目录（传给 install-ollama.ps1）。默认 %LOCALAPPDATA%\Programs\Ollama。
+
+.PARAMETER OllamaModelsDir
+  Ollama 模型目录（写入 OLLAMA_MODELS）。默认 %ProgramData%\super-agent\ollama-models。
+
+.PARAMETER OllamaTaskName
+  Ollama 开机自启计划任务名。默认 sa007-ollama。
+
+.PARAMETER UvDir
+  uv tool 的安装目录（写入 UV_TOOL_DIR；UV_TOOL_BIN_DIR 固定为 <ToolsDir>\bin，
+  UV_CACHE_DIR 为 <ToolsDir>\uv-cache）。默认 <ToolsDir>\uv-tools。
+
+.PARAMETER PipCacheDir
+  pip 缓存目录（写入 PIP_CACHE_DIR）。默认 %LOCALAPPDATA%\pip\Cache。
+
+.PARAMETER NpmPrefix
+  npm -g 全局前缀（写入 npm_config_prefix）。默认 <ToolsDir>\node。
+
+.PARAMETER NpmCacheDir
+  npm 缓存目录（写入 npm_config_cache）。默认 %LOCALAPPDATA%\npm-cache。
+
 .EXAMPLE
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-007.ps1 -DryRun
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-007.ps1 -Tools core
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -Tools all
+  # 所有路径都可覆盖（例：装到非默认盘）
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-007.ps1 -InstallDir D:\sa007 -DataDir D:\sa007-data -ToolsDir D:\tools -EnvFile D:\sa007\super-agent.env
 #>
 [CmdletBinding()]
 param(
@@ -60,7 +88,15 @@ param(
   [switch]$NoService,
   [string]$ToolsDir = 'C:\tools',
   [switch]$SkipOllama,
-  [string]$EnvFile = ''
+  [string]$EnvFile = '',
+  [string]$PlaywrightDir = '',
+  [string]$OllamaDir = '',
+  [string]$OllamaModelsDir = '',
+  [string]$OllamaTaskName = 'sa007-ollama',
+  [string]$UvDir = '',
+  [string]$PipCacheDir = '',
+  [string]$NpmPrefix = '',
+  [string]$NpmCacheDir = ''
 )
 
 Set-StrictMode -Version 2.0
@@ -80,6 +116,30 @@ try {
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $DataDir) { $DataDir = Join-Path $env:ProgramData 'super-agent\data' }
 if (-not $EnvFile) { $EnvFile = Join-Path $env:ProgramData 'super-agent\.env' }
+# 所有会被写进环境变量的目录都来自参数；默认值是 Windows 标准 C: 位置（见上 .PARAMETER）。
+if (-not $PlaywrightDir) {
+  $localBase = $env:LOCALAPPDATA
+  if (-not $localBase) { $localBase = Join-Path $env:USERPROFILE 'AppData\Local' }
+  $PlaywrightDir = Join-Path $localBase 'ms-playwright'
+}
+if (-not $OllamaDir) {
+  $localBase = $env:LOCALAPPDATA
+  if (-not $localBase) { $localBase = Join-Path $env:USERPROFILE 'AppData\Local' }
+  $OllamaDir = Join-Path $localBase 'Programs\Ollama'
+}
+if (-not $OllamaModelsDir) { $OllamaModelsDir = Join-Path $env:ProgramData 'super-agent\ollama-models' }
+if (-not $UvDir) { $UvDir = Join-Path $ToolsDir 'uv-tools' }
+if (-not $PipCacheDir) {
+  $localBase = $env:LOCALAPPDATA
+  if (-not $localBase) { $localBase = Join-Path $env:USERPROFILE 'AppData\Local' }
+  $PipCacheDir = Join-Path $localBase 'pip\Cache'
+}
+if (-not $NpmPrefix) { $NpmPrefix = Join-Path $ToolsDir 'node' }
+if (-not $NpmCacheDir) {
+  $localBase = $env:LOCALAPPDATA
+  if (-not $localBase) { $localBase = Join-Path $env:USERPROFILE 'AppData\Local' }
+  $NpmCacheDir = Join-Path $localBase 'npm-cache'
+}
 $script:EnvDir = Split-Path -Parent $EnvFile
 $script:ManifestPath = Join-Path $PSScriptRoot 'windows-tools.json'
 $script:SeedDir = Join-Path $PSScriptRoot 'seed-data'
@@ -394,6 +454,9 @@ function Get-FirstLine([string]$s) {
 Write-Host '============================================================'
 Write-Host ' 007 super-agent · Windows 安装（L2）'
 Write-Host (" InstallDir={0}  DataDir={1}  ToolsDir={2}  Tools={3}  DryRun={4}" -f $InstallDir, $DataDir, $ToolsDir, $(if ($SkipTools) { '(skip)' } else { $Tools }), [bool]$DryRun)
+Write-Host (" EnvFile={0}  PlaywrightDir={1}" -f $EnvFile, $PlaywrightDir)
+Write-Host (" Ollama={0}  OllamaModels={1}  OllamaTask={2}" -f $OllamaDir, $OllamaModelsDir, $OllamaTaskName)
+Write-Host (" UvDir={0}  NpmPrefix={1}  NpmCache={2}  PipCache={3}" -f $UvDir, $NpmPrefix, $NpmCacheDir, $PipCacheDir)
 Write-Host (" Admin={0}  PATH scope={1}  PS={2}" -f $script:IsAdmin, $script:PathScope, $PSVersionTable.PSVersion.ToString())
 Write-Host '============================================================'
 
@@ -651,6 +714,16 @@ Set-EnvVar 'PYTHONUTF8' '1'
 Set-EnvVar 'SUPER_AGENT_REPO_ROOT' $script:RepoRoot
 # impeccable 引擎的 skill 目录（可选，引擎据此内联 reference 文案）。
 Set-EnvVar 'IMPECCABLE_SKILL_DIR' (Join-Path $script:RepoRoot 'tools\skills\impeccable')
+# 下面这些目录全部来自参数（默认 C: 标准位置），装完新开终端/服务都能直接解析已装工具。
+Set-EnvVar 'PLAYWRIGHT_BROWSERS_PATH' $PlaywrightDir
+Set-EnvVar 'UV_TOOL_DIR' $UvDir
+Set-EnvVar 'UV_TOOL_BIN_DIR' $toolsBin
+Set-EnvVar 'UV_CACHE_DIR' (Join-Path $ToolsDir 'uv-cache')
+Set-EnvVar 'PIP_CACHE_DIR' $PipCacheDir
+Set-EnvVar 'npm_config_prefix' $NpmPrefix
+Set-EnvVar 'npm_config_cache' $NpmCacheDir
+Set-EnvVar 'OLLAMA_MODELS' $OllamaModelsDir
+Set-EnvVar 'CHROME_PATH' (Join-Path $bindir 'chrome-nosandbox.cmd')
 
 # ---------- 4. 按清单安装 39 工具 ----------
 function Install-OneTool {
@@ -932,7 +1005,7 @@ exit /b 0
             foreach ($b in @($t.bin)) { $hit = Find-FirstFile -Root $dest -Name ([string]$b); if ($hit) { break } }
             if (-not $hit) {
               # 有的安装器忽略 /D=（实测 UB-Mannheim Tesseract 的 NSIS 安装器）→ 落到默认目录。
-              # 用 robocopy 搬到 ToolsDir（X: 持久）后把默认目录的副本卸载掉；Copy-Item 在本机对这类 dll 会报 1450。
+              # 用 robocopy 搬到 ToolsDir（持久目录）后把默认目录的副本卸载掉；Copy-Item 在本机对这类 dll 会报 1450。
               $defRoots = @()
               if ($env:ProgramFiles) { $defRoots += (Join-Path $env:ProgramFiles ([string]$t.dest)) }
               if (${env:ProgramFiles(x86)}) { $defRoots += (Join-Path ${env:ProgramFiles(x86)} ([string]$t.dest)) }
@@ -972,6 +1045,9 @@ exit /b 0
       'npm' {
         $npm = Resolve-CommandPath 'npm'
         if (-not $npm) { $detail = 'npm 不在 PATH（需先装 node）'; break }
+        # 全局前缀/缓存取自参数（默认 <ToolsDir>\node 与 %LOCALAPPDATA%\npm-cache）。
+        $env:npm_config_prefix = $NpmPrefix
+        $env:npm_config_cache = $NpmCacheDir
         Write-Info "npm install -g $($t.npm_package) ..."
         $r = Invoke-Proc -FilePath $npm -Arguments @('install', '-g', [string]$t.npm_package, '--no-fund', '--no-audit') -TimeoutSec 900
         if ($r.ExitCode -ne 0) { $detail = "npm exit=$($r.ExitCode): $(Get-FirstLine ($r.Err + ' ' + $r.Out))"; break }
@@ -994,7 +1070,7 @@ exit /b 0
         if (-not $uv) { $detail = 'uv 不在 PATH（需先装 uv）'; break }
         New-Item -ItemType Directory -Path $toolsBin -Force | Out-Null
         $env:UV_TOOL_BIN_DIR = $toolsBin
-        $env:UV_TOOL_DIR = Join-Path $ToolsDir 'uv-tools'
+        $env:UV_TOOL_DIR = $UvDir
         $env:UV_CACHE_DIR = Join-Path $ToolsDir 'uv-cache'
         Write-Info "uv tool install $($t.uv_spec) ..."
         $r = Invoke-Proc -FilePath $uv -Arguments @('tool', 'install', [string]$t.uv_spec, '--force') -TimeoutSec 900
@@ -1063,7 +1139,7 @@ exit /b 0
 function New-GenerateChromeNosandboxShim {
   $shim = Join-Path $bindir 'chrome-nosandbox.cmd'
   if (-not (Test-Path $bindir)) { New-Item -ItemType Directory -Path $bindir -Force | Out-Null }
-  $defaultBrowsers = Join-Path (Split-Path -Parent $ToolsDir) 'ms-playwright'
+  $defaultBrowsers = $PlaywrightDir
   $content = @'
 @echo off
 setlocal
@@ -1115,7 +1191,9 @@ if (-not $SkipTools -and -not $SkipOllama) {
   $ollamaScript = Join-Path $PSScriptRoot 'install-ollama.ps1'
   if (Test-Path $ollamaScript) {
     Write-Info '--- Ollama qwen3-embedding:0.6b 接入 ---'
-    $olArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ollamaScript)
+    $olArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ollamaScript,
+      '-InstallDir', $InstallDir, '-OllamaDir', $OllamaDir, '-OllamaModelsDir', $OllamaModelsDir,
+      '-TaskName', $OllamaTaskName, '-WrapperDir', $OllamaDir)
     if ($DryRun) { $olArgs += '-DryRun' }
     $or = Invoke-Proc -FilePath (Join-Path $PSHOME 'powershell.exe') -Arguments $olArgs -TimeoutSec 3600
     if ($or.Out) { Write-Host $or.Out.TrimEnd() }
@@ -1151,7 +1229,9 @@ if (-not $DryRun) {
   try {
     $obj = [pscustomobject]@{
       generated_at = (Get-Date).ToString('o')
-      install_dir = $InstallDir; data_dir = $DataDir; tools_dir = $ToolsDir
+      install_dir = $InstallDir; data_dir = $DataDir; tools_dir = $ToolsDir; env_file = $EnvFile
+      playwright_dir = $PlaywrightDir; ollama_dir = $OllamaDir; ollama_models_dir = $OllamaModelsDir
+      uv_dir = $UvDir; npm_prefix = $NpmPrefix; npm_cache_dir = $NpmCacheDir; pip_cache_dir = $PipCacheDir
       tools_arg = $(if ($SkipTools) { 'skip' } else { $Tools })
       dry_run = $false
       seed = [pscustomobject]@{ entries = $seedEntries; l3 = $seedL3Count; ok = $seedCountOk }

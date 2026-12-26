@@ -38,6 +38,14 @@
   单测跑全量 go test ./... -count=1（耗时更长）。
 .PARAMETER KeepTemp
   保留隔离副本目录（便于排障）。
+.PARAMETER RepoDir
+  仓库目录（默认 = 本脚本所在目录）。
+.PARAMETER InstallDir / -ToolsDir / -DataDir / -EnvFile
+  仅用于补充工具链探测与提示的安装布局参数，默认 C:\sa007 / C:\tools /
+  %ProgramData%\super-agent\data / %ProgramData%\super-agent\.env；都不存在时
+  以当前进程环境变量（PATH / GOPATH / GOCACHE）为准。
+.PARAMETER GopathDir / -GocacheDir
+  未显式设置 GOPATH/GOCACHE 时的回退目录，默认 <ToolsDir>\gopath 与 <ToolsDir>\gocache。
 #>
 [CmdletBinding()]
 param(
@@ -46,7 +54,14 @@ param(
   [switch]$SkipDryRun,
   [switch]$SkipSmoke,
   [switch]$FullTests,
-  [switch]$KeepTemp
+  [switch]$KeepTemp,
+  [string]$RepoDir = '',
+  [string]$InstallDir = 'C:\sa007',
+  [string]$ToolsDir = 'C:\tools',
+  [string]$DataDir = '',
+  [string]$EnvFile = '',
+  [string]$GopathDir = '',
+  [string]$GocacheDir = ''
 )
 
 Set-StrictMode -Version 2.0
@@ -57,17 +72,21 @@ try {
 } catch { }
 
 $Repo = $PSScriptRoot
+if ($RepoDir) { $Repo = $RepoDir }
 Set-Location $Repo
 
-# 工具链 PATH：本机 Go / PortableGit 不在默认 PATH 时补上（不改系统设置）。
-# 兼容旧机 C:\tools 布局与新机 X:\000777\tools 持久化布局。
-foreach ($d in @('C:\tools\go\bin', 'C:\tools\PortableGit\cmd', 'X:\000777\tools\go\bin', 'X:\000777\tools\PortableGit\cmd')) {
+# 工具链 PATH：Go / PortableGit 不在默认 PATH 时补上（不改系统设置）。
+# 候选来自 -ToolsDir / -InstallDir 参数（默认 C:\tools、C:\sa007）；已在 PATH 里的保持原样
+# （例如装在别的盘的机器由环境变量提供，这里不做任何硬编码）。
+foreach ($d in @((Join-Path $ToolsDir 'go\bin'), (Join-Path $ToolsDir 'PortableGit\cmd'), (Join-Path $InstallDir 'bin'))) {
   if ((Test-Path $d) -and ($env:Path -notlike "*$d*")) { $env:Path = $d + ';' + $env:Path }
 }
-# 新机（网吧无盘 X: 持久层）：未显式设置 Go 缓存变量时回落到 X: 目录。
-if (-not $env:GOPATH -and (Test-Path 'X:\000777\tools\gopath')) { $env:GOPATH = 'X:\000777\tools\gopath' }
-if (-not $env:GOMODCACHE -and (Test-Path 'X:\000777\tools\gopath\pkg\mod')) { $env:GOMODCACHE = 'X:\000777\tools\gopath\pkg\mod' }
-if (-not $env:GOCACHE -and (Test-Path 'X:\000777\tools\gocache')) { $env:GOCACHE = 'X:\000777\tools\gocache' }
+# 未显式设置 Go 缓存变量时才回落到参数目录（默认 <ToolsDir>\gopath、<ToolsDir>\gocache）。
+if (-not $GopathDir) { $GopathDir = Join-Path $ToolsDir 'gopath' }
+if (-not $GocacheDir) { $GocacheDir = Join-Path $ToolsDir 'gocache' }
+if (-not $env:GOPATH -and (Test-Path $GopathDir)) { $env:GOPATH = $GopathDir }
+if (-not $env:GOMODCACHE -and (Test-Path (Join-Path $GopathDir 'pkg\mod'))) { $env:GOMODCACHE = Join-Path $GopathDir 'pkg\mod' }
+if (-not $env:GOCACHE -and (Test-Path $GocacheDir)) { $env:GOCACHE = $GocacheDir }
 if (-not $env:GOFLAGS) { $env:GOFLAGS = '-mod=readonly' }
 
 $script:Results = New-Object System.Collections.ArrayList
@@ -156,7 +175,11 @@ if (-not $SkipDryRun) {
   $installer = Join-Path $Repo 'install\install-007.ps1'
   $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   if (-not (Test-Path $ps)) { $ps = 'powershell.exe' }
-  $r = Run-Native $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installer, '-DryRun') $Repo 300
+  # 布局参数透传（默认 C:\sa007 / C:\tools）；-DryRun 不写盘、不改系统。
+  $instArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installer, '-DryRun', '-InstallDir', $InstallDir, '-ToolsDir', $ToolsDir)
+  if ($DataDir) { $instArgs += @('-DataDir', $DataDir) }
+  if ($EnvFile) { $instArgs += @('-EnvFile', $EnvFile) }
+  $r = Run-Native $ps $instArgs $Repo 300
   $ok = ($r.Code -eq 0) -and (($r.Out -match '\[RESULT\] DONE')) -and (($r.Out -match '131:131')) -and (($r.Out -match '39 项'))
   $brief = (@($r.Out -split "`n") | Where-Object { $_ -match '工具清单|种子一致|\[RESULT\]|选中工具' } | Select-Object -First 5) -join ' | '
   Add-Check 'install-007.ps1 -DryRun (PS 5.1)' $ok $brief

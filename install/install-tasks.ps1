@@ -31,12 +31,12 @@
   -Uninstall：删除任务、包装脚本、并从 -EnvFile 移除 SUPER_AGENT_EXTERNAL_SCHEDULER 行。
 
 .PARAMETER TaskPrefix        任务名前缀，默认 sa007（临时测试用 sa007-l3-test）。
-.PARAMETER InstallDir        组件目录，默认 C:\sa007（包装脚本默认放 <InstallDir>\tasks）。
+.PARAMETER InstallDir        组件目录，默认 C:\sa007（包装脚本默认放 <InstallDir>\wrappers）。
 .PARAMETER ExePath           super-agent.exe，默认 <InstallDir>\bin\super-agent.exe。
 .PARAMETER DataDir           数据目录，默认 %ProgramData%\super-agent\data。
 .PARAMETER EnvFile           .env 路径，默认 %ProgramData%\super-agent\.env。
-.PARAMETER WrapperDir        cmd 包装脚本目录，默认 <InstallDir>\tasks。
-.PARAMETER WorkDir           包装脚本 cd /d 的工作目录，默认 <InstallDir>。
+.PARAMETER WrapperDir        cmd 包装脚本目录，默认 <InstallDir>\wrappers。
+.PARAMETER WorkDir           包装脚本 cd /d 的工作目录，默认仓库根目录（本脚本上一级）。
 .PARAMETER RunAs             schtasks /RU，默认 SYSTEM。
 .PARAMETER BackupTime        sa007-backup 时间 HH:MM，默认 03:30。
 .PARAMETER RefineTime        sa007-refine 时间 HH:MM，默认 04:00。
@@ -120,8 +120,8 @@ function Set-SchedulerSwitch {
 if (-not $ExePath) { $ExePath = Join-Path $InstallDir 'bin\super-agent.exe' }
 if (-not $DataDir) { $DataDir = Join-Path $env:ProgramData 'super-agent\data' }
 if (-not $EnvFile) { $EnvFile = Join-Path $env:ProgramData 'super-agent\.env' }
-if (-not $WrapperDir) { $WrapperDir = Join-Path $InstallDir 'tasks' }
-if (-not $WorkDir) { $WorkDir = $InstallDir }
+if (-not $WrapperDir) { $WrapperDir = Join-Path $InstallDir 'wrappers' }
+if (-not $WorkDir) { $WorkDir = Split-Path -Parent $PSScriptRoot }
 
 $schtasks = Get-Command 'schtasks.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($schtasks) { $schtasksExe = $schtasks.Source } else { $schtasksExe = (Join-Path $env:SystemRoot 'System32\schtasks.exe') }

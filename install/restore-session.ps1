@@ -1,28 +1,40 @@
 ﻿#requires -Version 5.1
 <#
 .SYNOPSIS
-  install/restore-session.ps1 —— 网吧无盘机开机一次性恢复 007 运行会话（X:\000777 持久层）。
+  install/restore-session.ps1 —— 一键恢复 007 运行会话（PATH/环境变量/Ollama/计划任务/服务）。
 
 .DESCRIPTION
-  无盘还原后 C: 是干净的：Machine/User PATH、环境变量、服务、计划任务都会丢。
-  每次开机（C: 还原后）以管理员身份跑一次本脚本即可（幂等，可反复执行）：
+  两种用法共用同一份脚本：
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps1
+  A. 标准 Windows 机器（默认 · C: 布局）：
+       powershell -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1
+     默认路径：InstallDir=C:\sa007、DataDir=%ProgramData%\super-agent\data、
+     EnvFile=%ProgramData%\super-agent\.env、ToolsDir=C:\tools、
+     OllamaDir=%LOCALAPPDATA%\Programs\Ollama、OllamaModelsDir=%ProgramData%\super-agent\ollama-models、
+     RepoDir=<本脚本所在仓库>、SnapshotPath=%ProgramData%\super-agent\env-snapshot.json。
+     装完 install-007.ps1 后跑一遍即可把环境/任务/服务都拉起来（幂等）。
+
+  B. 无盘还原机（C: 每次开机还原，所有东西都在一个持久盘根下）：
+       powershell -NoProfile -ExecutionPolicy Bypass -File <Root>\win-007\install\restore-session.ps1 -Root <Root>
+     给了 -Root 后，未显式指定的路径都从它推导：RepoDir=<Root>\win-007、
+     InstallDir=<Root>\sa007、DataDir=<Root>\sa007-data、EnvFile=<Root>\super-agent.env、
+     SnapshotPath=<Root>\env-snapshot.json、ToolsDir=<Root>\tools、OllamaDir=<Root>\Ollama、
+     OllamaModelsDir=<Root>\ollama-models。
 
   执行顺序：
-    1. 读环境快照（X:\000777\env-snapshot.json；缺失时回退到脚本同目录的
-       env-snapshot.json，再缺失用内置默认常量）→ 恢复 Machine/User PATH 中的
-       X:\000777 条目 + 非密钥 Machine 环境变量（SUPER_AGENT_ENV / PYTHONUTF8 /
-       PLAYWRIGHT_BROWSERS_PATH / UV_* / PIP_CACHE_DIR / npm_config_* / OLLAMA_* /
-       JAVA_HOME / GHIDRA_INSTALL_DIR / CHROME_PATH）；当前进程同步生效。
-    2. Go 变量（GOPATH/GOMODCACHE/GOCACHE 指到 X:\000777\tools，GOPROXY 国内源，
-       GOFLAGS=-mod=readonly）写入 Machine + 当前进程；127.0.0.1:10808 在监听时
-       给当前进程设置 HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:10808 + NO_PROXY。
-    3. Ollama：确保 OLLAMA_MODELS/OLLAMA_HOST 已设；11434 没起则创建/运行
-       sa007-ollama 计划任务（ONSTART / SYSTEM / HIGHEST）并轮询 /api/tags（≤30s）。
+    1. 读环境快照（-SnapshotPath；缺失时回退到脚本同目录的 env-snapshot.json，再缺失
+       直接用内置默认常量）→ 恢复 Machine/User PATH 条目 + 非密钥 Machine 环境变量
+       （SUPER_AGENT_ENV / PYTHONUTF8 / PLAYWRIGHT_BROWSERS_PATH / UV_* / PIP_CACHE_DIR /
+       npm_config_* / OLLAMA_* / JAVA_HOME / GHIDRA_INSTALL_DIR / CHROME_PATH）；
+       快照里的 root 与本次布局不一致时忽略快照、按内置默认走。当前进程同步生效。
+    2. Go 变量（GOPATH=<ToolsDir>\gopath、GOMODCACHE、GOCACHE=<ToolsDir>\gocache、
+       GOPROXY 国内源、GOFLAGS=-mod=readonly）写入 Machine + 当前进程；127.0.0.1:10808
+       在监听时给当前进程设置 HTTP_PROXY/HTTPS_PROXY + NO_PROXY。
+    3. Ollama：确保 OLLAMA_MODELS/OLLAMA_HOST 已设；11434 没起则创建/运行 Ollama 计划任务
+       （ONSTART / SYSTEM / HIGHEST）并轮询 /api/tags（≤30s）。
     4. 计划任务：调用仓库 install\install-tasks.ps1 安装 6 个任务
        （backup/refine/selfevolve/registry-sync/heartbeat/watchdog），
-       wrapper 目录 %Root%\sa007\wrappers，WorkDir %Root%\win-007；
+       wrapper 目录 <InstallDir>\wrappers，WorkDir=RepoDir；
        默认往 .env 写入 SUPER_AGENT_EXTERNAL_SCHEDULER=1 防双跑。
     5. super-agent 服务：不存在则调用 install\install-service.ps1 注册（delayed-auto，
        崩溃自动重启，服务 Environment PATH 取自恢复后的 Machine PATH）；已存在则
@@ -40,30 +52,51 @@
     * 脚本不读取、不打印 super-agent.env 里的密钥值（只按 LISTEN_ADDR 取监听地址）。
     * 不重启机器；不修改 git 状态。
     * 只支持 Windows PowerShell 5.1+（不使用 PS7 语法）。
+    * 每个路径都有参数；省略时按上面 A/B 两种布局取默认值，示例见 env-snapshot.example.json。
 
-.PARAMETER Root         持久化根目录，默认 X:\000777
-.PARAMETER RepoDir      源码仓库目录，默认 <Root>\win-007
-.PARAMETER InstallDir   组件目录，默认 <Root>\sa007
-.PARAMETER DataDir      数据目录，默认 <Root>\sa007-data
-.PARAMETER EnvFile      .env 路径，默认 <Root>\super-agent.env
-.PARAMETER SnapshotPath 环境快照，默认 <Root>\env-snapshot.json
+.PARAMETER Root         单根持久层根目录（无盘机布局，如 X:\000777）；省略 = 标准 C: 布局
+.PARAMETER RepoDir      源码仓库目录；默认 <Root>\win-007（单根）或本脚本所在仓库（标准）
+.PARAMETER InstallDir   组件目录；默认 C:\sa007（单根：<Root>\sa007）
+.PARAMETER DataDir      数据目录；默认 %ProgramData%\super-agent\data（单根：<Root>\sa007-data）
+.PARAMETER EnvFile      .env 路径；默认 %ProgramData%\super-agent\.env（单根：<Root>\super-agent.env）
+.PARAMETER SnapshotPath 环境快照；默认 %ProgramData%\super-agent\env-snapshot.json（单根：<Root>\env-snapshot.json）
+.PARAMETER ToolsDir     工具根目录；默认 C:\tools（单根：<Root>\tools）
+.PARAMETER OllamaDir    Ollama 目录；默认 %LOCALAPPDATA%\Programs\Ollama（单根：<Root>\Ollama）
+.PARAMETER OllamaModelsDir  模型目录；默认 %ProgramData%\super-agent\ollama-models（单根：<Root>\ollama-models）
+.PARAMETER OllamaTaskName   Ollama 计划任务名，默认 sa007-ollama
+.PARAMETER OllamaHost   Ollama 地址，默认 127.0.0.1:11434
+.PARAMETER PlaywrightDir    Playwright 浏览器目录；默认 %LOCALAPPDATA%\ms-playwright（单根：<Root>\ms-playwright）
+.PARAMETER WrapperDir   计划任务 wrapper 目录；默认 <InstallDir>\wrappers
+.PARAMETER WorkDir      计划任务工作目录；默认 RepoDir
+.PARAMETER TaskPrefix   计划任务前缀，默认 sa007
 .PARAMETER ServiceName  服务名，默认 super-agent
 .PARAMETER Listen       监听地址（默认取 .env 的 LISTEN_ADDR，再默认 127.0.0.1:6262）
 .PARAMETER WaitSeconds  HTTP 就绪等待秒数，默认 30
 
 .EXAMPLE
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps1
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps1 -Check
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps1 -NoService -NoTasks
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -Check
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -Root X:\000777
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -Root X:\000777 -Check
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\restore-session.ps1 -InstallDir D:\sa007 -DataDir D:\sa007-data -ToolsDir D:\tools -EnvFile D:\cfg\super-agent.env
 #>
 [CmdletBinding()]
 param(
-  [string]$Root = 'X:\000777',
+  [string]$Root = '',
   [string]$RepoDir = '',
   [string]$InstallDir = '',
   [string]$DataDir = '',
   [string]$EnvFile = '',
   [string]$SnapshotPath = '',
+  [string]$ToolsDir = '',
+  [string]$OllamaDir = '',
+  [string]$OllamaModelsDir = '',
+  [string]$OllamaTaskName = 'sa007-ollama',
+  [string]$OllamaHost = '127.0.0.1:11434',
+  [string]$PlaywrightDir = '',
+  [string]$WrapperDir = '',
+  [string]$WorkDir = '',
+  [string]$TaskPrefix = 'sa007',
   [string]$ServiceName = 'super-agent',
   [string]$Listen = '',
   [int]$WaitSeconds = 30,
@@ -80,18 +113,40 @@ try {
   $OutputEncoding = [System.Text.Encoding]::UTF8
 } catch { }
 
-# ---------- 路径推导 ----------
-if (-not $RepoDir) { $RepoDir = Join-Path $Root 'win-007' }
-if (-not $InstallDir) { $InstallDir = Join-Path $Root 'sa007' }
-if (-not $DataDir) { $DataDir = Join-Path $Root 'sa007-data' }
-if (-not $EnvFile) { $EnvFile = Join-Path $Root 'super-agent.env' }
-if (-not $SnapshotPath) { $SnapshotPath = Join-Path $Root 'env-snapshot.json' }
+# ---------- 路径推导（参数 > 单根布局 > 标准 C: 布局） ----------
+$localBase = $env:LOCALAPPDATA
+if (-not $localBase) { $localBase = Join-Path $env:USERPROFILE 'AppData\Local' }
+if ($Root) {
+  if (-not $RepoDir) { $RepoDir = Join-Path $Root 'win-007' }
+  if (-not $InstallDir) { $InstallDir = Join-Path $Root 'sa007' }
+  if (-not $DataDir) { $DataDir = Join-Path $Root 'sa007-data' }
+  if (-not $EnvFile) { $EnvFile = Join-Path $Root 'super-agent.env' }
+  if (-not $SnapshotPath) { $SnapshotPath = Join-Path $Root 'env-snapshot.json' }
+  if (-not $ToolsDir) { $ToolsDir = Join-Path $Root 'tools' }
+  if (-not $OllamaDir) { $OllamaDir = Join-Path $Root 'Ollama' }
+  if (-not $OllamaModelsDir) { $OllamaModelsDir = Join-Path $Root 'ollama-models' }
+  if (-not $PlaywrightDir) { $PlaywrightDir = Join-Path $Root 'ms-playwright' }
+  $PipCacheDir = Join-Path $Root 'pip-cache'
+  $NpmCacheDir = Join-Path $Root 'npm-cache'
+} else {
+  if (-not $RepoDir) { $RepoDir = Split-Path -Parent $PSScriptRoot }
+  if (-not $InstallDir) { $InstallDir = 'C:\sa007' }
+  if (-not $DataDir) { $DataDir = Join-Path $env:ProgramData 'super-agent\data' }
+  if (-not $EnvFile) { $EnvFile = Join-Path $env:ProgramData 'super-agent\.env' }
+  if (-not $SnapshotPath) { $SnapshotPath = Join-Path $env:ProgramData 'super-agent\env-snapshot.json' }
+  if (-not $ToolsDir) { $ToolsDir = 'C:\tools' }
+  if (-not $OllamaDir) { $OllamaDir = Join-Path $localBase 'Programs\Ollama' }
+  if (-not $OllamaModelsDir) { $OllamaModelsDir = Join-Path $env:ProgramData 'super-agent\ollama-models' }
+  if (-not $PlaywrightDir) { $PlaywrightDir = Join-Path $localBase 'ms-playwright' }
+  $PipCacheDir = Join-Path $localBase 'pip\Cache'
+  $NpmCacheDir = Join-Path $localBase 'npm-cache'
+}
+if (-not $WrapperDir) { $WrapperDir = Join-Path $InstallDir 'wrappers' }
+if (-not $WorkDir) { $WorkDir = $RepoDir }
 $ExePath = Join-Path $InstallDir 'bin\super-agent.exe'
-$OllamaDir = Join-Path $Root 'Ollama'
 $OllamaWrapper = Join-Path $OllamaDir 'ollama-serve.cmd'
-$OllamaModels = Join-Path $Root 'ollama-models'
-$OllamaHost = '127.0.0.1:11434'
-$TaskNames = @('sa007-backup', 'sa007-refine', 'sa007-selfevolve', 'sa007-registry-sync', 'sa007-heartbeat', 'sa007-watchdog')
+$OllamaModels = $OllamaModelsDir
+$TaskNames = @("$TaskPrefix-backup", "$TaskPrefix-refine", "$TaskPrefix-selfevolve", "$TaskPrefix-registry-sync", "$TaskPrefix-heartbeat", "$TaskPrefix-watchdog")
 
 $script:Failures = New-Object System.Collections.ArrayList
 $script:CheckMissing = New-Object System.Collections.ArrayList
@@ -246,9 +301,11 @@ function Set-MachineEnv([string]$Name, [string]$Value) {
 
 # ---------- 头 ----------
 Write-Host '============================================================'
-Write-Host (" 007 restore-session · Root={0} Check={1} NoService={2} NoTasks={3} Foreground={4}" -f $Root, [bool]$Check, [bool]$NoService, [bool]$NoTasks, [bool]$Foreground)
+Write-Host (" 007 restore-session · Root={0} Check={1} NoService={2} NoTasks={3} Foreground={4}" -f $(if ($Root) { $Root } else { '(标准 C: 布局)' }), [bool]$Check, [bool]$NoService, [bool]$NoTasks, [bool]$Foreground)
 Write-Host (" repo={0}" -f $RepoDir)
 Write-Host (" install={0} data={1} env={2}" -f $InstallDir, $DataDir, $EnvFile)
+Write-Host (" tools={0} snapshot={1}" -f $ToolsDir, $SnapshotPath)
+Write-Host (" ollama={0} models={1} task={2} wrappers={3} workdir={4}" -f $OllamaDir, $OllamaModelsDir, $OllamaTaskName, $WrapperDir, $WorkDir)
 Write-Host '============================================================'
 
 if (-not $Check -and -not $isAdmin) {
@@ -278,51 +335,62 @@ if (-not $snapFile) {
 
 $snapRoot = ''
 if ($snap -and $snap.PSObject.Properties['root']) { $snapRoot = [string]$snap.root }
-$useSnap = ($null -ne $snap) -and ((-not $snapRoot) -or ($snapRoot.TrimEnd('\') -ieq $Root.TrimEnd('\')))
+# 快照 root 与本次布局根一致才用（都给空 = 标准 C: 布局；都给同一个根 = 单根持久层）。
+$useSnap = ($null -ne $snap) -and ($snapRoot.TrimEnd('\') -ieq $Root.TrimEnd('\'))
 if ($snap -and -not $useSnap) {
-  Write-Warn2 ("快照 root={0} 与本次 Root={1} 不一致，改用内置默认" -f $snapRoot, $Root)
+  Write-Warn2 ("快照 root={0} 与本次布局根={1} 不一致，改用内置默认" -f $(if ($snapRoot) { $snapRoot } else { '(标准 C: 布局)' }), $(if ($Root) { $Root } else { '(标准 C: 布局)' }))
 }
 
-# 内置默认（与 2026-12-26 新机阶段 2/3 实际布局一致；snapshot 可覆盖）。
+# 版本化安装目录（jdk25\*、ghidra\*）取实际子目录，避免把版本号写死。
+function Get-FirstSubDir([string]$Parent) {
+  if (-not (Test-Path $Parent)) { return '' }
+  $d = Get-ChildItem -Path $Parent -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+  if ($d) { return $d.FullName }
+  return ''
+}
+$javaHome = Join-Path $ToolsDir 'jdk25'
+$jdkSub = Get-FirstSubDir $javaHome
+if ($jdkSub) { $javaHome = $jdkSub }
+$ghidraHome = Join-Path $ToolsDir 'ghidra'
+$ghSub = Get-FirstSubDir $ghidraHome
+if ($ghSub) { $ghidraHome = $ghSub }
+
+# 内置默认（快照缺失/不匹配时使用；路径全部来自参数推导，默认 = C: 标准布局）。
 $defaultMachineEnv = [ordered]@{
   'SUPER_AGENT_ENV'          = $EnvFile
   'PYTHONUTF8'               = '1'
-  'PLAYWRIGHT_BROWSERS_PATH' = (Join-Path $Root 'ms-playwright')
-  'UV_TOOL_DIR'              = (Join-Path $Root 'tools\uv-tools')
-  'UV_TOOL_BIN_DIR'          = (Join-Path $Root 'tools\bin')
-  'UV_CACHE_DIR'             = (Join-Path $Root 'tools\uv-cache')
-  'PIP_CACHE_DIR'            = (Join-Path $Root 'pip-cache')
-  'npm_config_prefix'        = (Join-Path $Root 'tools\node')
-  'npm_config_cache'         = (Join-Path $Root 'npm-cache')
+  'PLAYWRIGHT_BROWSERS_PATH' = $PlaywrightDir
+  'UV_TOOL_DIR'              = (Join-Path $ToolsDir 'uv-tools')
+  'UV_TOOL_BIN_DIR'          = (Join-Path $ToolsDir 'bin')
+  'UV_CACHE_DIR'             = (Join-Path $ToolsDir 'uv-cache')
+  'PIP_CACHE_DIR'            = $PipCacheDir
+  'npm_config_prefix'        = (Join-Path $ToolsDir 'node')
+  'npm_config_cache'         = $NpmCacheDir
   'OLLAMA_MODELS'            = $OllamaModels
   'OLLAMA_HOST'              = $OllamaHost
-  'JAVA_HOME'                = (Join-Path $Root 'tools\jdk25\jdk-25.0.5.1+2')
-  'GHIDRA_INSTALL_DIR'       = (Join-Path $Root 'tools\ghidra\ghidra_12.2_PUBLIC')
+  'JAVA_HOME'                = $javaHome
+  'GHIDRA_INSTALL_DIR'       = $ghidraHome
   'CHROME_PATH'              = (Join-Path $InstallDir 'bin\chrome-nosandbox.cmd')
 }
-$defaultMachinePathX = @(
-  (Join-Path $Root 'tools\uv'),
-  (Join-Path $Root 'tools\jdk25\jdk-25.0.5.1+2\bin'),
-  (Join-Path $Root 'tools\Tesseract-OCR'),
-  (Join-Path $Root 'tools\ghidra\ghidra_12.2_PUBLIC\support'),
-  (Join-Path $Root 'tools\node'),
+$defaultMachinePath = @(
+  (Join-Path $ToolsDir 'uv'),
+  (Join-Path $javaHome 'bin'),
+  (Join-Path $ToolsDir 'Tesseract-OCR'),
+  (Join-Path $ghidraHome 'support'),
+  (Join-Path $ToolsDir 'node'),
   (Join-Path $InstallDir 'bin'),
-  (Join-Path $Root 'tools\bin'),
-  (Join-Path $Root 'tools\PortableGit\cmd'),
-  (Join-Path $Root 'tools\python311'),
-  (Join-Path $Root 'tools\python311\Scripts'),
-  (Join-Path $Root 'tools\node\node-v22.23.4-win-x64'),
-  (Join-Path $Root 'tools\gh\bin'),
-  (Join-Path $Root 'tools\ast-grep'),
-  (Join-Path $Root 'tools\trivy'),
-  (Join-Path $Root 'tools\gitleaks'),
-  (Join-Path $Root 'tools\rg\ripgrep-13.0.0-x86_64-pc-windows-msvc'),
-  (Join-Path $Root 'tools\pandoc\pandoc-2.17.1.1'),
-  (Join-Path $Root 'tools\ffmpeg\ffmpeg-master-latest-win64-gpl\bin'),
-  (Join-Path $Root 'tools\magick'),
-  (Join-Path $Root 'tools\mpv'),
-  (Join-Path $Root 'Ollama'),
-  (Join-Path $Root 'tools\go\bin')
+  (Join-Path $ToolsDir 'bin'),
+  (Join-Path $ToolsDir 'PortableGit\cmd'),
+  (Join-Path $ToolsDir 'python311'),
+  (Join-Path $ToolsDir 'python311\Scripts'),
+  (Join-Path $ToolsDir 'gh\bin'),
+  (Join-Path $ToolsDir 'ast-grep'),
+  (Join-Path $ToolsDir 'trivy'),
+  (Join-Path $ToolsDir 'gitleaks'),
+  (Join-Path $ToolsDir 'magick'),
+  (Join-Path $ToolsDir 'mpv'),
+  $OllamaDir,
+  (Join-Path $ToolsDir 'go\bin')
 )
 
 $machineEnv = [ordered]@{}
@@ -338,26 +406,32 @@ $machineEnv['PYTHONUTF8'] = '1'
 $machineEnv['OLLAMA_MODELS'] = $OllamaModels
 $machineEnv['OLLAMA_HOST'] = $OllamaHost
 
-$machinePathX = @()
-if ($useSnap -and $snap.PSObject.Properties['machine_path_x'] -and $snap.machine_path_x) {
-  foreach ($p in @($snap.machine_path_x)) { if ($p) { $machinePathX += [string]$p } }
+$snapMachinePath = $null
+$snapUserPath = $null
+if ($useSnap) {
+  # schema 2 的键是 machine_path/user_path；schema 1（旧快照）是 machine_path_x/user_path_x。
+  if ($snap.PSObject.Properties['machine_path'] -and $snap.machine_path) { $snapMachinePath = @($snap.machine_path) }
+  elseif ($snap.PSObject.Properties['machine_path_x'] -and $snap.machine_path_x) { $snapMachinePath = @($snap.machine_path_x) }
+  if ($snap.PSObject.Properties['user_path'] -and $snap.user_path) { $snapUserPath = @($snap.user_path) }
+  elseif ($snap.PSObject.Properties['user_path_x'] -and $snap.user_path_x) { $snapUserPath = @($snap.user_path_x) }
 }
-if ($machinePathX.Count -eq 0) { $machinePathX = @($defaultMachinePathX) }
-foreach ($must in @((Join-Path $Root 'tools\go\bin'), $OllamaDir, (Join-Path $InstallDir 'bin'))) {
+
+$machinePathX = @()
+if ($snapMachinePath) { foreach ($p in $snapMachinePath) { if ($p) { $machinePathX += [string]$p } } }
+if ($machinePathX.Count -eq 0) { $machinePathX = @($defaultMachinePath | Where-Object { Test-Path $_ }) }
+foreach ($must in @((Join-Path $ToolsDir 'go\bin'), $OllamaDir, (Join-Path $InstallDir 'bin'))) {
   if (-not ($machinePathX -contains $must)) { $machinePathX += $must }
 }
 
 $userPathX = @()
-if ($useSnap -and $snap.PSObject.Properties['user_path_x'] -and $snap.user_path_x) {
-  foreach ($p in @($snap.user_path_x)) { if ($p) { $userPathX += [string]$p } }
-}
+if ($snapUserPath) { foreach ($p in $snapUserPath) { if ($p) { $userPathX += [string]$p } } }
 if ($userPathX.Count -eq 0) { $userPathX = @($OllamaDir) }
 
-# Go 变量：Machine + 当前进程（新开终端也能直接用 go；C: 还原后由本脚本重建）。
+# Go 变量：Machine + 当前进程（新开终端也能直接用 go；无盘机 C: 还原后由本脚本重建）。
 $goVars = [ordered]@{
-  'GOPATH'     = (Join-Path $Root 'tools\gopath')
-  'GOMODCACHE' = (Join-Path $Root 'tools\gopath\pkg\mod')
-  'GOCACHE'    = (Join-Path $Root 'tools\gocache')
+  'GOPATH'     = (Join-Path $ToolsDir 'gopath')
+  'GOMODCACHE' = (Join-Path $ToolsDir 'gopath\pkg\mod')
+  'GOCACHE'    = (Join-Path $ToolsDir 'gocache')
   'GOPROXY'    = 'https://goproxy.cn,direct'
   'GOFLAGS'    = '-mod=readonly'
 }
@@ -431,18 +505,18 @@ if ($ollamaResp.Code -ne 200) {
   if ($Check) {
     Add-Missing ("Ollama {0}/api/tags 未就绪（code={1}）" -f $ollamaBase, $ollamaResp.Code)
   } else {
-    Write-Info 'Ollama 11434 未就绪 → 确保 sa007-ollama 任务并启动'
+    Write-Info ("Ollama {0} 未就绪 → 确保 {1} 任务并启动" -f $OllamaHost, $OllamaTaskName)
     if (-not (Test-Path $OllamaWrapper)) {
       Add-Failure ("缺 Ollama wrapper：{0}" -f $OllamaWrapper)
     } else {
-      if (-not (Test-TaskExists -Name 'sa007-ollama')) {
-        $o = (& schtasks.exe /Create /TN 'sa007-ollama' /TR $OllamaWrapper /SC ONSTART /RU 'SYSTEM' /RL HIGHEST /F 2>&1 | Out-String)
-        if ($LASTEXITCODE -eq 0) { Write-Ok '已创建计划任务 sa007-ollama（ONSTART / SYSTEM / HIGHEST）' }
-        else { Write-Warn2 ("创建 sa007-ollama 失败：" + $o.Trim()) }
+      if (-not (Test-TaskExists -Name $OllamaTaskName)) {
+        $o = (& schtasks.exe /Create /TN $OllamaTaskName /TR $OllamaWrapper /SC ONSTART /RU 'SYSTEM' /RL HIGHEST /F 2>&1 | Out-String)
+        if ($LASTEXITCODE -eq 0) { Write-Ok ("已创建计划任务 {0}（ONSTART / SYSTEM / HIGHEST）：{1}" -f $OllamaTaskName, $OllamaWrapper) }
+        else { Write-Warn2 ("创建 " + $OllamaTaskName + " 失败：" + $o.Trim()) }
       }
-      if (Test-TaskExists -Name 'sa007-ollama') {
-        $null = & schtasks.exe /Run /TN 'sa007-ollama' 2>&1 | Out-String
-        Write-Info '已触发 schtasks /Run /TN sa007-ollama，等待 /api/tags 200（≤30s）'
+      if (Test-TaskExists -Name $OllamaTaskName) {
+        $null = & schtasks.exe /Run /TN $OllamaTaskName 2>&1 | Out-String
+        Write-Info ("已触发 schtasks /Run /TN {0}，等待 /api/tags 200（≤30s）" -f $OllamaTaskName)
       }
       $deadline = (Get-Date).AddSeconds(30)
       while ((Get-Date) -lt $deadline) {
@@ -487,10 +561,10 @@ if (-not $NoTasks -and -not $Check) {
   if (-not (Test-Path $tasksScript)) {
     Add-Failure ("缺 install-tasks.ps1：{0}" -f $tasksScript)
   } else {
-    $wrapperDir = Join-Path $InstallDir 'wrappers'
+    $wrapperDir = $WrapperDir
     $targs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tasksScript,
-      '-TaskPrefix', 'sa007', '-InstallDir', $InstallDir, '-DataDir', $DataDir,
-      '-EnvFile', $EnvFile, '-WrapperDir', $wrapperDir, '-WorkDir', $RepoDir)
+      '-TaskPrefix', $TaskPrefix, '-InstallDir', $InstallDir, '-DataDir', $DataDir,
+      '-EnvFile', $EnvFile, '-WrapperDir', $wrapperDir, '-WorkDir', $WorkDir)
     $tout = (& $psExe @targs 2>&1 | Out-String)
     $tcode = $LASTEXITCODE
     foreach ($ln in ($tout -split "`r?`n")) {
@@ -499,7 +573,7 @@ if (-not $NoTasks -and -not $Check) {
     if ($tcode -ne 0 -or $tout -notmatch '\[tasks RESULT\] OK') {
       Add-Failure ("install-tasks.ps1 exit={0}" -f $tcode)
     } else {
-      Write-Ok ("6 个计划任务已安装（wrapper={0}，WorkDir={1}，SUPER_AGENT_EXTERNAL_SCHEDULER=1）" -f $wrapperDir, $RepoDir)
+      Write-Ok ("6 个计划任务已安装（wrapper={0}，WorkDir={1}，SUPER_AGENT_EXTERNAL_SCHEDULER=1）" -f $wrapperDir, $WorkDir)
     }
   }
 }
@@ -513,11 +587,11 @@ foreach ($tn in $TaskNames) {
     else { Write-Warn2 ("计划任务 {0} 未安装（-NoTasks）" -f $tn) }
   }
 }
-$ollamaTaskExists = Test-TaskExists -Name 'sa007-ollama'
+$ollamaTaskExists = Test-TaskExists -Name $OllamaTaskName
 if (-not $ollamaTaskExists) {
-  if ($Check) { Add-Missing '计划任务 sa007-ollama' } else { Write-Warn2 '计划任务 sa007-ollama 不存在' }
+  if ($Check) { Add-Missing ("计划任务 {0}" -f $OllamaTaskName) } else { Write-Warn2 ("计划任务 {0} 不存在" -f $OllamaTaskName) }
 } else {
-  Write-Ok '计划任务 sa007-ollama 存在'
+  Write-Ok ("计划任务 {0} 存在" -f $OllamaTaskName)
 }
 Write-Info ("6 任务状态：" + (@($taskStatus | ForEach-Object { if ($_.Exists) { $_.Name + '=OK' } else { $_.Name + '=MISSING' } }) -join ' '))
 
@@ -565,7 +639,7 @@ if ($Foreground) {
       Add-Failure ("exe 不存在：{0}" -f $ExePath)
     } else {
       $svcArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $svcScript,
-        '-ServiceName', $ServiceName, '-InstallDir', $InstallDir, '-DataDir', $DataDir, '-EnvFile', $EnvFile)
+        '-ServiceName', $ServiceName, '-InstallDir', $InstallDir, '-DataDir', $DataDir, '-EnvFile', $EnvFile, '-ToolsDir', $ToolsDir)
       if ($listenExplicit) { $svcArgs += @('-Listen', $Listen) }
       $sout = (& $psExe @svcArgs 2>&1 | Out-String)
       $scode = $LASTEXITCODE
@@ -651,7 +725,7 @@ elseif ($NoService) { Write-Host (" super-agent  : manual（-NoService{0}）" -f
 else { Write-Host (" super-agent  : service={0} state={1}" -f $ServiceName, $finalSvcState) }
 Write-Host (" Ollama       : {0}  (models: {1})" -f $ollamaStateText, $ollamaModelText)
 Write-Host (" Tasks        : {0}" -f $taskSummary)
-Write-Host (" sa007-ollama : {0}" -f $(if ($ollamaTaskExists) { 'OK' } else { 'MISSING' }))
+Write-Host (" {0} : {1}" -f $OllamaTaskName, $(if ($ollamaTaskExists) { 'OK' } else { 'MISSING' }))
 Write-Host (" Proxy 10808  : {0}" -f $(if ($proxyUp) { 'listening' } else { 'down' }))
 if ($Check) {
   if ($script:CheckMissing.Count -eq 0 -and $script:Failures.Count -eq 0) {

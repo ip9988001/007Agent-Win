@@ -19,3 +19,6 @@ bin/
 .smoke-data/
 *.bak-*
 *.exe
+# 环境快照：每台机器自己生成（save-env-snapshot.ps1），不入库；仓库只保留模板
+install/env-snapshot.json
+env-snapshot.json
