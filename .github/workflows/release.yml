@@ -1,0 +1,123 @@
+name: release
+
+# Windows 预编译 Release：
+#   - push tag v*：构建 007Agent-Win-win64.zip 并自动创建 GitHub Release
+#   - workflow_dispatch：手动构建，产物以 prerelease 形式挂到 v0.0.0-dev-build<N>（用于演练流水线）
+#
+# 需要在仓库 Secrets 里配置 PROMPT_KEY（与 scripts/seal-prompts 封存资产时用的是同一把）。
+# 它只经环境变量传入 go build 的 -ldflags，注入包级变量
+# 007-super-agent/internal/prompt.builtinPromptKey；workflow 不 echo 它、不写进任何产物文件。
+# Secret 缺失时构建仍成功，但 exe 没有内置 key（退化为必须在 .env 设置 PROMPT_KEY）。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: build + package + release (windows-latest)
+    runs-on: windows-latest
+    env:
+      GOFLAGS: -mod=readonly
+      HAS_PROMPT_KEY: ${{ secrets.PROMPT_KEY != '' && '1' || '0' }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build super-agent.exe (windows/amd64, builtin PROMPT_KEY via ldflags)
+        env:
+          PROMPT_KEY: ${{ secrets.PROMPT_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CGO_ENABLED = '0'
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $key = [string]$env:PROMPT_KEY
+          if ([string]::IsNullOrWhiteSpace($key)) {
+            Write-Host '::warning title=PROMPT_KEY secret is empty::secrets.PROMPT_KEY 未配置：本次 exe 未内置 PROMPT_KEY，安装后需在 .env 中设置 PROMPT_KEY。'
+            $ld = '-s -w'
+          } else {
+            Write-Host "PROMPT_KEY secret 已配置（长度 $($key.Length)），注入 builtinPromptKey（值不打印）"
+            $ld = "-s -w -X 007-super-agent/internal/prompt.builtinPromptKey=$key"
+          }
+          go build -ldflags $ld -o dist/super-agent.exe ./cmd/super-agent
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -o dist/ctxread.exe ./cmd/ctxread
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item dist/super-agent.exe, dist/ctxread.exe | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Assemble 007Agent-Win-win64.zip
+        env:
+          HAS_PROMPT_KEY: ${{ secrets.PROMPT_KEY != '' && '1' || '0' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $isTag = $env:GITHUB_REF -like 'refs/tags/*'
+          $tag = if ($isTag) { $env:GITHUB_REF.Substring(10) } else { 'dev-build' + $env:GITHUB_RUN_NUMBER }
+          $pkgName = '007Agent-Win-win64'
+          $stageRoot = Join-Path $env:RUNNER_TEMP 'release-stage'
+          $pkgDir = Join-Path $stageRoot $pkgName
+          if (Test-Path $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
+          New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
+
+          # 1) 仓库工作树（git archive HEAD：只含跟踪文件，不带 .git）
+          $srcZip = Join-Path $env:RUNNER_TEMP 'src.zip'
+          git archive --format=zip --output $srcZip HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath $srcZip -DestinationPath $pkgDir -Force
+          Remove-Item -LiteralPath $srcZip -Force
+
+          # 2) 预编译 exe → bin/
+          $binDir = Join-Path $pkgDir 'bin'
+          New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+          Copy-Item -LiteralPath 'dist/super-agent.exe' -Destination (Join-Path $binDir 'super-agent.exe') -Force
+          if (Test-Path -LiteralPath 'dist/ctxread.exe') {
+            Copy-Item -LiteralPath 'dist/ctxread.exe' -Destination (Join-Path $binDir 'ctxread.exe') -Force
+          }
+
+          # 3) Release 标记（版本/构建时间/是否内置 key；绝不写 key 本身或其任何片段）
+          $builtin = if ($env:HAS_PROMPT_KEY -eq '1') { 'yes' } else { 'no' }
+          $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          $marker = @(
+            'product=007Agent-Win-win64'
+            "version=$tag"
+            "tag=$tag"
+            "commit=$env:GITHUB_SHA"
+            "built_at=$builtAt"
+            "builtin_prompt_key=$builtin"
+            'prebuilt_exe=bin/super-agent.exe'
+          ) -join "`n"
+          [System.IO.File]::WriteAllText((Join-Path $pkgDir 'RELEASE-WIN64.txt'), ($marker + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+
+          # 4) 打包（顶层目录 007Agent-Win-win64/）
+          $outZip = 'dist/007Agent-Win-win64.zip'
+          if (Test-Path -LiteralPath $outZip) { Remove-Item -LiteralPath $outZip -Force }
+          Compress-Archive -Path $pkgDir -DestinationPath $outZip -CompressionLevel Optimal
+          $zi = Get-Item -LiteralPath $outZip
+          Write-Host ("打包完成：{0}（{1:N1} MB）" -f $zi.FullName, ($zi.Length / 1MB))
+          $sha = (Get-FileHash -LiteralPath $outZip -Algorithm SHA256).Hash
+          Write-Host "sha256=$sha"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v0.0.0-dev-build{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('dev build {0}', github.run_number) }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: dist/007Agent-Win-win64.zip
