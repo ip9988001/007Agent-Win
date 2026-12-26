@@ -431,3 +431,102 @@ Remove-Item Env:GOOS,Env:GOARCH
 - **真实 exe 实例（端口 6294）**：使用线上安装后的 exe，无 `PROMPT_KEY` 进程 env、DEEPSEEK 占位，刷新 Machine+User PATH 后启动：`GET /` **200**（78,382 bytes）、`GET /sessions` **200** `[]`；日志 `workspace ready: dir=C:\_e2e11b\workspace strict=true ...`、`registry ready: 131 entries`、`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`、`registry probe: 71 checked, 71 ok, 0 failed`、`llm ready`、`agent ready`、`gateway ready: listening 127.0.0.1:6294`；停止后 6294 无监听。
 - **清理与生产复核**：Machine 13 个值变化、User 0 个值变化，按安装前快照恢复后逐项比对 **machine_mismatch=0 / user_mismatch=0**；`C:\_e2e11b` 已删除、`%TEMP%` 无残留、6294 无监听；生产 `super-agent` 服务 **Running**、`GET http://127.0.0.1:6262/` **200**、`GET http://127.0.0.1:11434/api/tags` **200**、7 个 `sa007` 任务仍在；未重启机器。
 - **遗留/注意**：① Setup.exe 未做 Authenticode 签名，SmartScreen 可能提示“未知发布者”；② `Uninstallable=no`，不生成 Inno 卸载器，卸载用项目脚本；③ `/DeepSeekKey=` 会出现在进程命令行，日常请用向导密码框或 WebUI；④ 本轮发版用 GitHub PAT 已只在进程 env 使用，完成后按约定轮换。
+
+## 阶段 12：推荐工具六类归档 + README Linux/Windows 安装部署区（2026-12-27，在线）
+
+### 12.1 改动
+
+| 文件 | 变更 |
+| --- | --- |
+| `推荐工具/推荐工具.md`（新） | 中文工具清单：开头一句“以下工具推荐大家自行到官网/网上搜索下载安装（本页仅作清单归档，不提供下载指引）”；「资产命名说明」解释 GitHub 不支持中文资产名 → 资产 `name` 用 ASCII、中文原名写入 `label`；六节 **逆向**（11）/ **修改**（3）/ **游戏**（9）/ **编译**（5）/ **运环**（4）/ **系统**（4），逐条 `- 逆向工具-1  ghidra — 用途　（Release 资产：re-tools-1.zip）`，中文序号 ↔ 实际 Release 资产名一目了然；末尾「Release tag 对照表」。README 不加工具清单。 |
+| `README.md` | 顶部（标题+简介之后、原内容之前）新增「安装部署（最快上手）」区（约 35 行）：Windows 方式一 `007Agent-Win-Setup.exe`（Releases latest，一次 UAC，向导项：安装目录/工作区目录/工具范围/Ollama/DeepSeek Key 可留空）、方式二 `irm .../install.ps1 \| iex`、方式三 `007Agent-Win-win64.zip` 解压后 `powershell -ExecutionPolicy Bypass -File install.ps1`；Linux（Debian 12，root）clone → `deploy/deps.sh`（内含 `install-toolchain.sh`）→ 配 `.env`（`install/super-agent.env.example`，填 `DEEPSEEK_API_KEY`、`PROMPT_KEY`）→ `go build` → `sed` 替换 `deploy/super-agent.service` 里的 `/root/super-agent-007` 后装 systemd → `systemctl status` → `curl 127.0.0.1:6262/` 200。 |
+| `CHANGELOG.md` | `[Unreleased] → Added` 增加阶段 12 一条（含资产命名说明）。 |
+| `STATUS.md` | 本记录。 |
+
+- 提交：`82529ae` docs: add 推荐工具 index (six categories) and Linux/Windows quick install commands（README + CHANGELOG + 推荐工具.md，main 推送）；其后 `docs(status): record stage 12 tools releases and verification`（STATUS + 推荐工具.md 补「Release 资产」列 + CHANGELOG 补充命名说明）推送 main。`feat/windows-native` 与 `main` 同步（ff-only），未改写已推送历史。
+
+### 12.2 README 安装命令与来源核对
+
+- Windows 三方式按仓库现有 `install.ps1` / `install-windows.ps1` 与 v1.0.2 `007Agent-Win-Setup.exe` 的既有说明写，未改脚本。
+- Linux 命令来源（逐项核对）：`deploy/deps.sh`（apt 基础 + Go 1.27.4 + Ollama + `ollama pull qwen3-embedding:0.6b`，末尾调用 `$REPO_ROOT/install-toolchain.sh`）、根目录 `install-toolchain.sh`（公开工具链，root）、`install/super-agent.env.example`（`/etc/super-agent/.env` 键清单；`config.Load` 查找顺序 `$SUPER_AGENT_ENV` → `/etc/super-agent/.env` → `./.env`；`cmd/super-agent/main.go` 启动时 `prompt.MustLoad()` 读进程环境 `PROMPT_KEY`，systemd `EnvironmentFile` 会注入）、`deploy/super-agent.service`（`WorkingDirectory=/root/super-agent-007`、`ExecStart=/root/super-agent-007/super-agent`、`EnvironmentFile=/etc/super-agent/.env`，故 README 用 `sed` 替换为当前 clone 目录）、`install/super-agent.service`（私密库版 install-007.sh 用，unit 路径同为 `/root/super-agent-007`）。`install/install-007.sh` 依赖私密库的 `scripts/seed-tools.sh`、`scripts/apply-secrets.sh`、`prompts/`、`step1/`，公开库无这些文件，因此**未**写进 README 快速上手。
+- 如实标注（README 引用块）：Linux 侧已通过 `GOOS=linux go build` 与 GitHub Actions（ubuntu-latest）的 `go test`，但**原生 Linux 实机一键安装命令本轮未在真机逐条验证**；默认监听 `127.0.0.1:6262`（`LISTEN_ADDR` 可改），WebUI `http://127.0.0.1:6262/`，对外开放需反代/防火墙。
+- 与 README 原「快速开始」段落（`git clone .../007-super-agent.git`、直接 `go build`、`./super-agent`）并存未删。
+
+### 12.3 打包（Store，仅存储）
+
+- 源：`U:\AAAAAAA-DSH-DSH\WaiDaiGongJu\AN-ZHUANG-BAO`（只读，未修改/删源文件）；36 个工具项 = 35 个文件 + 目录 `CE74-portable`（282 文件）；`_scripts/`、`INSTALL-ORDER.txt` 不打包。
+- 临时目录 `X:\000777\dl\tools-packages\`，用 Python 3.11（`zipfile`，`ZIP_STORED`）逐项打包为本地中文名 `<分类>工具-<序号>.zip`：单文件型内层只含原名一个条目（无多余目录）；`修改工具-2.zip` 为 `CE74-portable/` 原始目录结构 282 个条目（条目分隔符 `/`）。
+- 逐包校验：条目数、条目名集合与源一一对应、每个条目 `compress_type=ZIP_STORED`、`compress_size==file_size`、条目内容 SHA256 与源文件 SHA256 一致；**36/36 通过**。打包总耗时 **20.0s**，总大小 **1,668,394,651 bytes**。
+- 首次尝试 .NET Framework `ZipArchive` + `CompressionLevel.NoCompression` 产出的条目 method=8（deflate 存储块，体积反而 +87KB），验证后弃用改 Python，最终全部 method=0（Store）。
+- 本机留档：`X:\000777\dl\tools-packages\`（36 个中文名 zip + `manifest.json`；`pack.py` / `upload.py` / `verify.py` / `verify2.py` / `gen_notes.py` / `gen_table.py` 为过程脚本；`notes\` 为 Release 正文；`verify\` 为抽检下载与校验日志）。
+
+### 12.4 6 个 Release 与资产命名
+
+| 分类 | tag | 标题 | 资产数 | URL |
+| --- | --- | --- | --- | --- |
+| 逆向 | `tools-re-v1.0.0` | 推荐工具 · 逆向（共 11 个） | 11 | https://github.com/ip9988001/007Agent-Win/releases/tag/tools-re-v1.0.0 |
+| 修改 | `tools-ce-v1.0.0` | 推荐工具 · 修改（共 3 个） | 3 | https://github.com/ip9988001/007Agent-Win/releases/tag/tools-ce-v1.0.0 |
+| 游戏 | `tools-game-v1.0.0` | 推荐工具 · 游戏（共 9 个） | 9 | https://github.com/ip9988001/007Agent-Win/releases/tag/tools-game-v1.0.0 |
+| 编译 | `tools-build-v1.0.0` | 推荐工具 · 编译（共 5 个） | 5 | https://github.com/ip9988001/007Agent-Win/releases/tag/tools-build-v1.0.0 |
+| 运环 | `tools-runtime-v1.0.0` | 推荐工具 · 运环（共 4 个） | 4 | https://github.com/ip9988001/007Agent-Win/releases/tag/tools-runtime-v1.0.0 |
+| 系统 | `tools-sysinternals-v1.0.0` | 推荐工具 · 系统（共 4 个） | 4 | https://github.com/ip9988001/007Agent-Win/releases/tag/tools-sysinternals-v1.0.0 |
+
+- 6 个 tag 均为轻量 tag，指向 `82529ae4f53ecf3a087fb50a32b11888f08aa6f9`（main，阶段 12 docs 提交）；非 draft、非 prerelease；`v1.0.0/v1.0.1/v1.0.2` 未动。
+- **Latest 标记**：6 个 tools-* 发布后 `releases/latest` 自动落到最新的 `tools-runtime-v1.0.0`（会让 README 的 `releases/latest` 链接与 `install.ps1` 的 `/releases/latest` API 找不到 `007Agent-Win-Setup.exe` / `007Agent-Win-win64.zip`），已执行 `gh release edit v1.0.2 --repo ip9988001/007Agent-Win --latest` 显式把 `v1.0.2` 设回 Latest；`gh api repos/ip9988001/007Agent-Win/releases/latest` → `tag=v1.0.2`、资产 `007Agent-Win-Setup.exe, 007Agent-Win-win64.zip`，`gh release list` 中 `v1.0.2` 标 `Latest`，6 个 tools-* 均为普通 Release（非 draft / 非 prerelease）。
+- 正文统一：先写“以下工具推荐自行从官方/网上搜索下载安装；本发布页仅作清单归档”，再说明本页资产范围与命名，再列“资产名 — 工具名”清单；不含任何密钥。
+- **资产命名（平台限制）**：GitHub Releases 服务端会把资产名里的非 ASCII 剥离（实测：`?name=系统工具-5.zip` → 存成 `-5.zip`；`?name=probe-中文-测试.zip` → `probe-.-.zip`；`?name=逆向工具-1.zip` → 与 `-1.zip` 冲突报 `already_exists`；`gh release upload` 走 Go 正则 `[^\w.\- ]+` 也是同样结果）。因此最终方案：资产 `name` = ASCII 前缀 `<re|ce|game|build|runtime|sysinternals>-tools-<序号>.zip`，资产 `label` = 中文原名 `<分类>工具-<序号>.zip`（REST `?label=` URL 编码上传，实测原样保存）；本地留档与 `推荐工具/推荐工具.md` 的清单仍用中文名，并在 MD 每行标注「（Release 资产：`re-tools-N.zip`）」。
+- 首次上传用 `gh release create ... <中文路径>` 产生了被清洗的 `-1.zip ~ -4.zip` 及 4 个探测资产（`probe-.-.zip` 等），已全部删除后按上述方案重传（只删了本轮新建 Release 里的错误/探测资产，未动其它 Release）。
+- 上传方式：`gh release create <tag> --repo ... --target main --title ... --notes-file ...` 建 Release（无资产）；资产用 `curl.exe -x http://127.0.0.1:10808 -X POST -H "Authorization: Bearer $env:GH_TOKEN" -H "Content-Type: application/zip" --data-binary @<本地中文名 zip> "https://uploads.github.com/repos/ip9988001/007Agent-Win/releases/<id>/assets?name=<ascii>&label=<中文URL编码>"`（`token` 只在进程 env，不落盘）；`python upload.py all 2` 用 2 并发、按体积从大到小、已存在且 size/digest 一致则跳过。
+- 上传耗时：首个 Release 用 gh 传 147MB 用 285.9s（~515KB/s）；并发 15 连接时发生拥塞崩塌（每连接 <40KB/s），改为 2 并发后每连接 ~300–370KB/s（合计 ~650KB/s）；最后一轮 `upload.py all 2` 补传 19 个资产耗时 **2391.5s**，`ok=19 fail=0`。从第一个 Release 创建（21:38:32Z）到最后一个资产完成（22:38:33Z）约 **60 分钟**（含被弃用的首次上传、探测与重传）。
+
+### 12.5 36 个外层 zip 清单（本地中文名 → Release 资产名 / 大小 / SHA256）
+
+| 分类 | 本地/清单 zip 名 | Release 资产名（label） | 源 | 条目 | 大小 (bytes) | SHA256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 逆向 | 逆向工具-1.zip | `re-tools-1.zip`（逆向工具-1.zip） | ghidra.zip | 1 | 569,712,826 | `31c9fefe17eb3418d3b627f934df39c594a4aec1f92ea0b42bf36cc815d3e6e7` |
+| 逆向 | 逆向工具-2.zip | `re-tools-2.zip`（逆向工具-2.zip） | jdk25.zip | 1 | 141,295,578 | `65e5cb8b506a531e4624889273247ab73bd19c42278517beeff37d83c422d219` |
+| 逆向 | 逆向工具-3.zip | `re-tools-3.zip`（逆向工具-3.zip） | cutter.zip | 1 | 140,530,964 | `717f4097a5584d8396f27ec031e2a595566e3bfdddf29691b95a5c319e4e6770` |
+| 逆向 | 逆向工具-4.zip | `re-tools-4.zip`（逆向工具-4.zip） | x64dbg-snapshot.zip | 1 | 34,992,169 | `110f64f9dbfadcd3a5501aa7c0cd5f62a3529a9a4d8c87ceb3461914735d32be` |
+| 逆向 | 逆向工具-5.zip | `re-tools-5.zip`（逆向工具-5.zip） | scyllahide.zip | 1 | 3,804,349 | `afaad625314538645147c0a175aefe9159b9d7a0e22b63c054468b8c249b8bd7` |
+| 逆向 | 逆向工具-6.zip | `re-tools-6.zip`（逆向工具-6.zip） | scylla.rar | 1 | 1,009,658 | `f0c28610d5243bf8e4c064983489cdab9d10d7700a2195890cb7cbd3b68042d0` |
+| 逆向 | 逆向工具-7.zip | `re-tools-7.zip`（逆向工具-7.zip） | reclass.rar | 1 | 2,748,778 | `e88644b2aaba8d8071001c69526a8519a1d2ed87c1d3eb1fcb86c2a06e880c66` |
+| 逆向 | 逆向工具-8.zip | `re-tools-8.zip`（逆向工具-8.zip） | NoVmp.exe | 1 | 14,079,092 | `e7806cac37dd068f59f83df8e3c84f0c09d37d10636da46dd843259870a6ba14` |
+| 逆向 | 逆向工具-9.zip | `re-tools-9.zip`（逆向工具-9.zip） | innoextract.zip | 1 | 520,833 | `3851e1606d2ff4e6a47da1ed157d6cf471a8ff4925910a7fec6eb7e0f31749f1` |
+| 逆向 | 逆向工具-10.zip | `re-tools-10.zip`（逆向工具-10.zip） | innounp-2.zip | 1 | 621,490 | `559349ed240a91fea9433bb6812b7fc2631912ad9d276e45e818de35301d30f8` |
+| 逆向 | 逆向工具-11.zip | `re-tools-11.zip`（逆向工具-11.zip） | nasm-2.16.03-win64.zip | 1 | 513,685 | `8a70668a8c548c941387b8b58ee1218afe7ee883471271d62c84985db98e482c` |
+| 修改 | 修改工具-1.zip | `ce-tools-1.zip`（修改工具-1.zip） | CE74-portable.zip | 1 | 30,970,304 | `47106b0b8cd474f0796ffc9528518ccf054ef0f177ff98344f04708b277a0f79` |
+| 修改 | 修改工具-2.zip | `ce-tools-2.zip`（修改工具-2.zip） | CE74-portable | 282 | 76,701,236 | `1c28ff2e0b2d14942c28854021e08685605d0c1470ded9445a9271151c4633ae` |
+| 修改 | 修改工具-3.zip | `ce-tools-3.zip`（修改工具-3.zip） | CE77-offline-installer.exe | 1 | 34,691,006 | `954e910acd9f7ef0ab85332e7481e85409f8e5a83cb9d9b7a68d25bc0cf2d04c` |
+| 游戏 | 游戏工具-1.zip | `game-tools-1.zip`（游戏工具-1.zip） | squalr.zip | 1 | 22,706,777 | `8115e63d71588f1246c8c44297a863548e39772b0d41e464066a22d0e9502305` |
+| 游戏 | 游戏工具-2.zip | `game-tools-2.zip`（游戏工具-2.zip） | Dumper-7.dll | 1 | 1,564,794 | `7534834e93358ae85e3dda5d6c49fabcce3565fe6a92aaf0e3a6453c376e6c08` |
+| 游戏 | 游戏工具-3.zip | `game-tools-3.zip`（游戏工具-3.zip） | Dumper-7.pdb | 1 | 12,578,938 | `8dde54081e717ab47c9b67c8ca186bf71c3ea8b8f71a67189c8f08f75eb06054` |
+| 游戏 | 游戏工具-4.zip | `game-tools-4.zip`（游戏工具-4.zip） | dumper7-src.zip | 1 | 847,752 | `1578bb6b18296edcfe30259290d3dbff801f8084056c886325dc3ec57ecf30c7` |
+| 游戏 | 游戏工具-5.zip | `game-tools-5.zip`（游戏工具-5.zip） | minhook-bin.zip | 1 | 23,076 | `255c15170bb0a67931cde5dd2672a1b18b856715a93abf1004d3101c3edb394b` |
+| 游戏 | 游戏工具-6.zip | `game-tools-6.zip`（游戏工具-6.zip） | minhook-lib.zip | 1 | 365,052 | `c6765b3373e61cc68e7a5824b63d0f2e136a6ee71a55f716cc069ab614a16ffa` |
+| 游戏 | 游戏工具-7.zip | `game-tools-7.zip`（游戏工具-7.zip） | minhook-src.zip | 1 | 84,372 | `4d9d0e8a545bbf53d7f147b82395634d48aab15ab9511cb8c503cae11262a936` |
+| 游戏 | 游戏工具-8.zip | `game-tools-8.zip`（游戏工具-8.zip） | kiero.zip | 1 | 23,214 | `8ddd593837e9d2745b181d7a1c09b410f2b029fa62f0efa0610bb9f294b5820d` |
+| 游戏 | 游戏工具-9.zip | `game-tools-9.zip`（游戏工具-9.zip） | imgui.zip | 1 | 2,414,438 | `c88b0a71f5cbd7f0fdcbd0f5450b5125dc9424ab06c86be11825f4c480fe1efa` |
+| 编译 | 编译工具-1.zip | `build-tools-1.zip`（编译工具-1.zip） | winlibs-x64.7z | 1 | 110,115,351 | `8d6fa3e3209745384a0ab76264e6bbb274793778ecc4e6c005bb9d48ef6a8e32` |
+| 编译 | 编译工具-2.zip | `build-tools-2.zip`（编译工具-2.zip） | winlibs-i686.7z | 1 | 111,058,131 | `d8f535a7935b951ad04dc4a38b03487ae156e5a13355480d3d8b623c142e3f97` |
+| 编译 | 编译工具-3.zip | `build-tools-3.zip`（编译工具-3.zip） | vs_buildtools.exe | 1 | 4,475,020 | `82e2ed14720caf7a3d2851d0a6162bdd3ad123bde4f24bf13a332478b069cfbb` |
+| 编译 | 编译工具-4.zip | `build-tools-4.zip`（编译工具-4.zip） | winsdk_f4df96.exe | 1 | 1,385,812 | `687682b03516adbe0ac9390d27f6ff8546d6bf47e498b4f3e137e91f5140c9c5` |
+| 编译 | 编译工具-5.zip | `build-tools-5.zip`（编译工具-5.zip） | wdk_22h2.exe | 1 | 1,361,618 | `11f2faa4c1bf35442d39fc7aa6d4e58c17c07fc6ed03e5f1ec0ad1c2a01c707a` |
+| 运环 | 运环工具-1.zip | `runtime-tools-1.zip`（运环工具-1.zip） | python-3.11.9-embed-amd64.zip | 1 | 11,249,179 | `dbac1015bbf3f5131a5a1e397dbca340cf86f9bc267683b5aae9c1aa8556b7b6` |
+| 运环 | 运环工具-2.zip | `runtime-tools-2.zip`（运环工具-2.zip） | python-3.11.9-embed-win32.zip | 1 | 10,113,206 | `944b235f80d98e7a66d48e72c4f6042a93faa6274fe66a0bbf57ed5abbd10dfc` |
+| 运环 | 运环工具-3.zip | `runtime-tools-3.zip`（运环工具-3.zip） | jdk21.msi | 1 | 179,687,540 | `ad4e71343b0c93a071b6e848e80b9029517e71f4e770cd5197563c7712807c22` |
+| 运环 | 运环工具-4.zip | `runtime-tools-4.zip`（运环工具-4.zip） | 7z2501-x64.exe | 1 | 1,643,635 | `9eefb4c357cb9fa7c7e87637a8e10fe997459773b51c19d9fbf2419ae48a4d3e` |
+| 系统 | 系统工具-1.zip | `sysinternals-tools-1.zip`（系统工具-1.zip） | SysinternalsSuite.zip | 1 | 138,772,620 | `24283a24f42a4062ee765552bebee98586fe0abf0c28f1ae43bcc0c88eb1c5ad` |
+| 系统 | 系统工具-2.zip | `sysinternals-tools-2.zip`（系统工具-2.zip） | procexp64.exe | 1 | 2,797,492 | `1d310287f79916c3cda9a91097546e9e99e566c94f45222d33ed25d8e7f57c7c` |
+| 系统 | 系统工具-3.zip | `sysinternals-tools-3.zip`（系统工具-3.zip） | procdump64.exe | 1 | 743,878 | `1805509cb59e4a56092e3a170c1aaf1b2ddaff04799643cf2bc568656619fd7f` |
+| 系统 | 系统工具-4.zip | `sysinternals-tools-4.zip`（系统工具-4.zip） | Procmon64.exe | 1 | 2,190,788 | `3490e7307a0c37f964f33df096940efc02b269fb096aa26817a526b3e2526123` |
+
+合计 36 个 zip，总大小 1,668,394,651 bytes（1.55 GiB）。
+
+### 12.6 遗留项 / 注意
+
+- 36 个外层 zip 本机中文名留档：`X:\000777\dl\tools-packages\`（共 1,668,394,651 bytes；同目录 `manifest.json` 记录每个 zip 大小/SHA256/条目数；`verify\` 存抽检下载与校验日志）。
+- GitHub Releases 不支持中文资产名（服务端剥离），因此 Release 资产 `name` 是 ASCII、中文原名在 `label`，对照见 `推荐工具/推荐工具.md`；若必须“下载文件名就是中文”，只能换托管（普通仓库文件 / 其它下载站）。
+- 本轮 PAT 仅在每个 pwsh 进程的 `$env:GH_TOKEN` 使用，未打印、未写进文件/URL/commit/报告；按约定建议尽快轮换。
+- Linux 实机一键安装命令未在原生 Linux 逐条验证（README 已如实标注）。
+- 上传过程中 `gh release create <中文路径>` 产生的被清洗资产（`-1.zip ~ -4.zip`）与 4 个探测资产（`probe-.-.zip` / `probe.zip` / `probe_9.zip` / `-5.zip`）已从 `tools-sysinternals-v1.0.0` 删除并重传；未动任何既有 Release/资产。
+- `X:\000777\dl\tools-packages\` 内 `probe.bin`、`*.title.txt` 等为过程中间物，可清理（zip 与 manifest 建议保留）。

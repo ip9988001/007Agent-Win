@@ -23,7 +23,7 @@
 ## [Unreleased]
 
 ### Added
-- 阶段 12：推荐工具六类归档——`推荐工具/推荐工具.md`（逆向/修改/游戏/编译/运环/系统 共 36 项清单 + Release tag 对照表），6 个 `tools-*` Release（`tools-re-v1.0.0` / `tools-ce-v1.0.0` / `tools-game-v1.0.0` / `tools-build-v1.0.0` / `tools-runtime-v1.0.0` / `tools-sysinternals-v1.0.0`，36 个仅存储外层 zip）；README 顶部新增「安装部署（最快上手）」：Windows 三种安装方式 + Linux（Debian 12）安装命令与未实机验证标注。
+- 阶段 12：推荐工具六类归档——`推荐工具/推荐工具.md`（逆向/修改/游戏/编译/运环/系统 共 36 项清单 + 中文序号 ↔ Release 资产名对照 + tag 对照表）；6 个 `tools-*` Release（`tools-re-v1.0.0` / `tools-ce-v1.0.0` / `tools-game-v1.0.0` / `tools-build-v1.0.0` / `tools-runtime-v1.0.0` / `tools-sysinternals-v1.0.0`，36 个仅存储外层 zip）；GitHub Releases 服务端会剥离资产名里的中文，故资产 `name` 用 ASCII 前缀（`re-tools-N.zip` 等），中文原名写入 asset `label`（`逆向工具-N.zip` 等），本地留档文件仍用中文名；README 顶部新增「安装部署（最快上手）」：Windows 三种安装方式 + Linux（Debian 12）安装命令与未实机验证标注。
 - 第 19 步第 5 批：注册表 73 → 84 条（+4 CLI：tesseract/magick/mpv/npm；+8 助手脚本条目；+1 /audit 入口 run-audit.sh）；install-toolchain.sh（公开源可重复安装脚本，版本钉死）。
 - 第 19 步第 5 批：探针按 call_type 分流（cli 查命令/路径、service 查脚本文件、doc/sop/tool/mcp/data 不探针）；L2 ops 类拆成 ops.md + ops-2.md（每份 ≤25 行）。
 - 第 13 步：分诊提示词带 72 条 compact 工具清单（冻结区）；费用按任务归属（task_id）；监工调用记费用；启动体检一行汇总；监工预审证据包（目标/参数核验）。
