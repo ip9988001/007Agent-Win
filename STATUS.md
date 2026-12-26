@@ -11,6 +11,19 @@
   - `docs 提交（HEAD）` docs: L3 status and report（STATUS.md / L3-REPORT.md / README.md）
 - 最终验证环境：Windows Server（amd64）、Go 1.26.12 在 `C:\tools\go\bin`、Git 2.56.1 在 `C:\tools\PortableGit\cmd`、`GOFLAGS=-mod=readonly`
 
+## 新机器恢复记录（阶段 4 · X:\000777，详见 `RECOVERY.md`）
+
+- 提交：`ecc465d` fix(install): windows tool installer fixes（阶段 2 的 `install\install-007.ps1`、`install\windows-tools.json`）；`a138793` feat(windows): restore-session.ps1 for X: persistent session restore（`install\restore-session.ps1`、`install\save-env-snapshot.ps1`、`install\env-snapshot.json`、`verify-windows.ps1` X: 工具链回落）；docs 提交：新机器恢复记录（`RECOVERY.md` / 本节）。
+- 布局：源码 `X:\000777\win-007`；组件 `X:\000777\sa007`（exe 19,729,408B sha256 `7A44B2CD…F80ABF`，wrappers 在 `sa007\wrappers`）；数据 `X:\000777\sa007-data`（种子 143 文件，registry 131 / L3 131:131）；配置 `X:\000777\super-agent.env`（24 键）；工具 `X:\000777\tools`；Ollama `X:\000777\Ollama` + 模型 `X:\000777\ollama-models`；Playwright `X:\000777\ms-playwright`；快照 `X:\000777\env-snapshot.json`（22 PATH + 19 Machine env，无密钥）。
+- **每次开机（C: 无盘还原后）跑这一条**（管理员）：
+  `powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps1`
+  入口 wrapper 转发到仓库 `install\restore-session.ps1`；幂等；支持 `-Check` / `-NoService` / `-Foreground` / `-NoTasks` / `-WaitSeconds`。脚本恢复快照里的 Machine/User PATH 与环境变量、Go 变量与 10808 代理、Ollama（`sa007-ollama` ONSTART/SYSTEM）、6 个计划任务（wrapper 在 X:、`SUPER_AGENT_EXTERNAL_SCHEDULER=1`）、`super-agent` 服务（delayed-auto / LocalSystem / 崩溃重启）并等 HTTP 200。
+- 本轮实跑：restore 首次 exit 0（28.7s）、幂等重跑 exit 0（5.2s，服务 PID 不变）、`-Check` `CHECK_OK`；`sc qc` AUTO_START (DELAYED) + binPath `X:\000777\sa007\bin\super-agent.exe svc --name super-agent --data-dir X:\000777\sa007-data`，`sc qfailure` 4 条 RESTART；`GET /` 200、`GET /sessions` 200；日志 `registry ready: 131 entries` / `semantic ready: model=qwen3-embedding:0.6b docs=0` / `gateway ready: listening 127.0.0.1:6262`。
+- SCM 崩溃拉起：旧 PID 12916 于 22:57:38.486 被杀 → 新 PID 8440 于 22:57:43.604 起来（+5.12s）→ 22:57:44.823 `GET /` 200（+6.34s）。7 个任务 `schtasks /Query` 全部就绪；触发 `sa007-heartbeat` 写出 `heartbeat.json`（`gateway_ok=true`）并持续每 5 分钟刷新。
+- 全量验收：`go build ./...`（win/linux）exit 0、`go vet ./...` exit 0、`go test ./... -count=1` **23 包 ok / 0 FAIL**（63.3s）、`verify-windows.ps1` **24 PASS / 0 FAIL**（93.1s）；隔离目录真实模型调用 `refine-run --date 2026-12-26` exit 0（账本 success + expense_ledger `deepseek-flash` 249/22 tokens）、`registry-sync --missing` exit 0 `updated=1`（conf=0.96）；真实 `sa007-data` 未被隔离测试触碰（131:131，when_to_use 空=0）。
+- 未解决项：14 个 registry 旧 Linux 路径条目（+ lightpanda 无 Windows 二进制、tvly 不在 39 项清单，共 16 项探针失败）；重启自启端到端实测 SKIP（用 sc qc/qfailure + 杀进程拉起替代，不重启机器）；线上语义向量库为空（docs=0）；Ollama wrapper 代理依赖 V2Ray 时序；工具 38 PASS / 1 SKIP(lightpanda)。
+- 当前状态（保持运行）：`super-agent` 服务 RUNNING（PID 8440）+ 6262 监听、Ollama SYSTEM 运行在 11434、7 个任务就绪；不 push、main 未动；`X:\000777\dl\*` 临时脚本与日志未进仓库。
+
 ## L3 阶段状态（详见 `L3-REPORT.md`）
 
 ### 已完成
