@@ -24,6 +24,11 @@
   所有路径都能用同名参数覆盖，例如装到 D:：
     .\install-windows.ps1 -InstallDir D:\sa007 -DataDir D:\sa007-data -ToolsDir D:\tools -EnvFile D:\sa007\super-agent.env
 
+  预编译 exe（免 Go；Release 包解压目录里直接跑本脚本即可自动复用 bin\super-agent.exe）：
+    .\install-windows.ps1                       # 脚本目录下若有 bin\super-agent.exe 直接复制，不调用 go build
+    .\install-windows.ps1 -PrebuiltExe D:\x\super-agent.exe   # 显式指定预编译 exe
+    .\install-windows.ps1 -ForceBuild           # 忽略预编译 exe，强制 go build
+
   完整参数表见 install\install-007.ps1 的注释帮助（Get-Help .\install\install-007.ps1 -Detailed）。
 
 .EXAMPLE
@@ -50,7 +55,9 @@ param(
   [string]$UvDir = '',
   [string]$PipCacheDir = '',
   [string]$NpmPrefix = '',
-  [string]$NpmCacheDir = ''
+  [string]$NpmCacheDir = '',
+  [string]$PrebuiltExe = '',
+  [switch]$ForceBuild
 )
 
 $ErrorActionPreference = 'Stop'

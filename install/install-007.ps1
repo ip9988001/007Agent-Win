@@ -71,6 +71,14 @@
 .PARAMETER NpmCacheDir
   npm 缓存目录（写入 npm_config_cache）。默认 %LOCALAPPDATA%\npm-cache。
 
+.PARAMETER PrebuiltExe
+  预编译的 super-agent.exe 路径（Release 包 / 离线机用）。给了就直接复制到
+  <InstallDir>\bin\super-agent.exe，跳过 go build；不给时若脚本目录下存在
+  bin\super-agent.exe（Release 包解压目录）也会自动复用。
+
+.PARAMETER ForceBuild
+  忽略预编译 exe，强制用 go build 重新构建（源码开发 / 改代码后重装用）。
+
 .EXAMPLE
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-007.ps1 -DryRun
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\install-007.ps1 -Tools core
@@ -96,7 +104,9 @@ param(
   [string]$UvDir = '',
   [string]$PipCacheDir = '',
   [string]$NpmPrefix = '',
-  [string]$NpmCacheDir = ''
+  [string]$NpmCacheDir = '',
+  [string]$PrebuiltExe = '',
+  [switch]$ForceBuild
 )
 
 Set-StrictMode -Version 2.0
@@ -537,42 +547,71 @@ if ($DryRun) {
   Write-Ok "目录就绪：$InstallDir / $DataDir / $ToolsDir"
 }
 
-# 3.1 构建组件二进制
+# 3.1 组件二进制（预编译优先：Release 包 / 离线机免 Go）
 function Build-Component {
   $goSrc = Resolve-CommandPath 'go'
+  $repoBin = Join-Path $script:RepoRoot 'bin'
   $targets = @(
-    @{ name = 'super-agent.exe'; pkg = './cmd/super-agent' },
-    @{ name = 'ctxread.exe'; pkg = './cmd/ctxread' }
+    @{ name = 'super-agent.exe'; pkg = './cmd/super-agent'; required = $true },
+    @{ name = 'ctxread.exe'; pkg = './cmd/ctxread'; required = $false }
   )
+  if ($PrebuiltExe -and -not (Test-Path -LiteralPath $PrebuiltExe)) {
+    Write-Host "[FAIL] -PrebuiltExe 指定的文件不存在：$PrebuiltExe"
+    Add-ReportEntry -Name 'super-agent.exe' -Category 'component' -Method 'prebuilt' -Status 'failed' -Detail "PrebuiltExe 不存在：$PrebuiltExe"
+    return $false
+  }
+  # 预编译来源：-PrebuiltExe 仅对应 super-agent.exe；其余组件看脚本目录下 bin\<name>。
+  $prebuilt = @{}
+  foreach ($t in $targets) {
+    if ($t.name -eq 'super-agent.exe' -and $PrebuiltExe) {
+      $prebuilt[$t.name] = (Resolve-Path -LiteralPath $PrebuiltExe).Path
+    } elseif (Test-Path -LiteralPath (Join-Path $repoBin $t.name)) {
+      $prebuilt[$t.name] = (Resolve-Path -LiteralPath (Join-Path $repoBin $t.name)).Path
+    }
+  }
   if ($DryRun) {
-    if ($goSrc) {
-      foreach ($t in $targets) {
+    foreach ($t in $targets) {
+      if ((-not $ForceBuild) -and $prebuilt.ContainsKey($t.name)) {
+        Write-Info "DryRun: 将复制预编译 $($prebuilt[$t.name]) → $bindir\$($t.name)（不调用 go build）"
+      } elseif ($goSrc) {
         $pkgDir = Join-Path $script:RepoRoot ($t.pkg -replace '^\./', '' -replace '/', '\')
         if (Test-Path $pkgDir) { Write-Info "DryRun: 将执行 go build -o $bindir\$($t.name) $($t.pkg)" }
         else { Write-Info "DryRun: $($t.pkg) 不存在，跳过 $($t.name)" }
+      } elseif ($t.required) {
+        Write-Warn2 "DryRun: 未找到 go 且无预编译 $($t.name)（实跑会失败）"
+      } else {
+        Write-Info "DryRun: 未找到 go 且无预编译 $($t.name)，将跳过该可选组件"
       }
-    } else {
-      Write-Warn2 "DryRun: 未找到 go，将尝试使用已有二进制（若存在）"
     }
-    Add-ReportEntry -Name 'super-agent.exe' -Category 'component' -Method 'go build' -Status 'dryrun' -Detail '未执行构建'
+    $dm = if ((-not $ForceBuild) -and $prebuilt.ContainsKey('super-agent.exe')) { 'prebuilt' } else { 'go build' }
+    Add-ReportEntry -Name 'super-agent.exe' -Category 'component' -Method $dm -Status 'dryrun' -Detail '未执行构建'
     return $true
-  }
-  if (-not $goSrc) {
-    # 没有 Go：若仓库 bin\ 或 InstallDir 下已有编译好的 exe，复制过去。
-    $fallback = @((Join-Path $script:RepoRoot 'bin\super-agent.exe'), (Join-Path $InstallDir 'super-agent.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($fallback) {
-      if ($fallback -ne (Join-Path $bindir 'super-agent.exe')) { Copy-Item -Path $fallback -Destination (Join-Path $bindir 'super-agent.exe') -Force }
-      Add-ReportEntry -Name 'super-agent.exe' -Category 'component' -Method 'copy' -Status 'ok' -Detail "未找到 go，复用已有二进制 $fallback"
-      return $true
-    }
-    Add-ReportEntry -Name 'super-agent.exe' -Category 'component' -Method 'go build' -Status 'failed' -Detail '未找到 go 工具链且无现成二进制；请安装 Go（go.dev/dl）后重跑'
-    return $false
   }
   $okAll = $true
   foreach ($t in $targets) {
+    $out = Join-Path $bindir $t.name
+    if ((-not $ForceBuild) -and $prebuilt.ContainsKey($t.name)) {
+      $src = $prebuilt[$t.name]
+      $srcFull = [System.IO.Path]::GetFullPath($src)
+      $outFull = [System.IO.Path]::GetFullPath($out)
+      if ($srcFull.ToLowerInvariant() -ne $outFull.ToLowerInvariant()) {
+        Copy-Item -LiteralPath $src -Destination $out -Force
+      }
+      Add-ReportEntry -Name $t.name -Category 'component' -Method 'prebuilt' -Status 'ok' -Version ((Get-Item $out).Length.ToString() + ' bytes') -Detail "预编译复制 $srcFull → $outFull（未调用 go build）"
+      continue
+    }
+    if (-not $goSrc) {
+      if ($t.required) {
+        $okAll = $false
+        Write-Host "[FAIL] 未找到 Go 工具链，且没有预编译的 super-agent.exe：请改用 Release 包（内含 bin\super-agent.exe）运行，或安装 Go 1.26+（https://go.dev/dl/）后重跑。"
+        Add-ReportEntry -Name $t.name -Category 'component' -Method 'go build' -Status 'failed' -Detail '未找到 go 工具链且无预编译 super-agent.exe；请用 Release 包或安装 Go 1.26+ 后重跑'
+      } else {
+        Add-ReportEntry -Name $t.name -Category 'component' -Method 'go build' -Status 'skipped' -Detail '未找到 go 工具链且无预编译文件；可选组件跳过'
+      }
+      continue
+    }
     $pkgDir = Join-Path $script:RepoRoot ($t.pkg -replace '^\./', '' -replace '/', '\')
     if (-not (Test-Path $pkgDir)) { continue }
-    $out = Join-Path $bindir $t.name
     Write-Info "构建 $($t.name) ← $($t.pkg)"
     $r = Invoke-Proc -FilePath $goSrc -Arguments @('build', '-o', $out, $t.pkg) -TimeoutSec 600
     if ($r.ExitCode -eq 0 -and (Test-Path $out)) {
@@ -659,8 +698,11 @@ function Write-EnvTemplate {
   $content = @"
 # super-agent.env —— Windows 版（由 install-007.ps1 生成；已存在不覆盖）
 # 逐项填好后再启动 super-agent.exe；密钥值不要提交到任何仓库。
-# PROMPT_KEY 为内置提示词资产解密密钥（必填，否则启动即报 prompt assets 错误）。
-PROMPT_KEY=<向管理员索取，不进仓库>
+# 提示词资产解密密钥 PROMPT_KEY：
+#   - Release 预编译版已在 exe 内内置 PROMPT_KEY，无需设置（保持下面一行注释即可）；
+#   - 源码构建 / 自建 exe 必须取消注释并填真值；
+#   - 一旦设置，环境变量优先于内置值（可用于轮换/覆盖）。
+# PROMPT_KEY=<源码构建必填：提示词资产解密密钥；Release 预编译版无需填>
 DEEPSEEK_API_KEY=<填入 DeepSeek API Key>
 WORKER_MODEL=deepseek-flash
 ADVISOR_MODEL=deepseek-flash
