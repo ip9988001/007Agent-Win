@@ -40,6 +40,27 @@ var runMode string
 // SetMode 由主程序在启动时调用。
 func SetMode(m string) { runMode = m }
 
+// defaultWorkspaceDir 是主程序启动时注入的默认工作区（阶段 10）。非空时
+// RunRequest.Dir 为空的命令与原生工具都在这里执行；为空保持旧行为（继承进程
+// cwd）。只在启动时设置一次，测试可用 SetWorkspaceDir 注入。
+var defaultWorkspaceDir string
+
+// SetWorkspaceDir 由主程序在启动时调用，设置默认工作区目录（空=未启用）。
+func SetWorkspaceDir(dir string) { defaultWorkspaceDir = strings.TrimSpace(dir) }
+
+// effectiveDir 决定一次执行的实际工作目录：req.Dir 优先；为空时回落到
+// Executor.WorkspaceDir（显式注入）→ 包级 defaultWorkspaceDir；都空则返回 ""
+// （沿用旧行为：子进程继承守护进程 cwd，原生工具按自身 dir 逻辑解析）。
+func (e *Executor) effectiveDir(dir string) string {
+	if d := strings.TrimSpace(dir); d != "" {
+		return d
+	}
+	if d := strings.TrimSpace(e.WorkspaceDir); d != "" {
+		return d
+	}
+	return defaultWorkspaceDir
+}
+
 // MaxTimeout 是后台任务的最长存活时间：1800 秒，超了杀掉并记账。
 // 字段化是为了测试能把它调小，不用真等 1800 秒。
 var MaxTimeout = 1800 * time.Second
@@ -111,6 +132,9 @@ type RunRequest struct {
 type Executor struct {
 	Ledger *ledger.Ledger
 	Env    []string // nil 时继承 os.Environ()；测试可注入缺 HOME 的环境
+	// WorkspaceDir（阶段 10）：req.Dir 为空时的默认工作目录；为空时回落到
+	// 包级 SetWorkspaceDir 注入的值；都空则保持旧行为（继承进程 cwd）。
+	WorkspaceDir string
 }
 
 // truncateRunes 按字符截断到 n 个字（第 6 轮坑 2：先转 []rune）。
@@ -296,8 +320,8 @@ func (e *Executor) runCmd(ctx context.Context, req RunRequest, cmdStr string, ti
 	// frpc、编译器等）会被留成孤儿，端口和内存在超时后继续被占。这里自己
 	// Start + Wait，超时就杀整个进程组 / 作业对象（平台差异见 internal/procgroup）。
 	cmd := exec.Command(argv[0], argv[1:]...)
-	if req.Dir != "" {
-		cmd.Dir = req.Dir
+	if dir := e.effectiveDir(req.Dir); dir != "" {
+		cmd.Dir = dir
 	}
 	procgroup.SetAttr(cmd)
 	if e.Env != nil {
@@ -377,7 +401,7 @@ func (e *Executor) runCmd(ctx context.Context, req RunRequest, cmdStr string, ti
 func (e *Executor) runNative(ctx context.Context, req RunRequest, cmdStr string, timeout time.Duration) (*Result, error) {
 	start := time.Now()
 	name := strings.TrimPrefix(req.Argv[0], "native:")
-	stdout, stderr, exitCode := nativetools.Dispatch(ctx, name, req.Argv[1:], req.Dir)
+	stdout, stderr, exitCode := nativetools.Dispatch(ctx, name, req.Argv[1:], e.effectiveDir(req.Dir))
 	dur := time.Since(start)
 	r := &Result{
 		TaskID: req.TaskID, SessionID: req.SessionID, ToolID: req.ToolID, Command: cmdStr,

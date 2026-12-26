@@ -32,6 +32,7 @@ import (
 	"007-super-agent/internal/ledger"
 	"007-super-agent/internal/llm"
 	"007-super-agent/internal/memory"
+	"007-super-agent/internal/nativetools"
 	"007-super-agent/internal/prompt"
 	"007-super-agent/internal/registry"
 	"007-super-agent/internal/registrysync"
@@ -448,6 +449,32 @@ func main() {
 	runDaemon(context.Background(), *shadowFlag, *dataDirFlag, *listenFlag)
 }
 
+// setupWorkspace 应用阶段 10 的工作区配置：建目录、切进程 cwd、把工作区/白名单
+// 注入 nativetools 路径围栏与 executor 默认工作目录。WorkspaceDir 为空（非 Windows
+// 默认）时保持旧行为，返回 ""。建目录或 chdir 失败只记日志不 fatal：围栏与默认
+// 目录仍按配置生效（后续写工作区会得到清晰的建目录失败错误），服务不因此起不来。
+func setupWorkspace(cfg *config.Config, dataDir string) string {
+	wsDir := cfg.ResolveWorkspaceDir()
+	if wsDir == "" {
+		return ""
+	}
+	nativetools.SetWorkspace(wsDir, cfg.WorkspaceStrict, cfg.WorkspaceAllow)
+	nativetools.SetWorkspaceDataDir(dataDir)
+	nativetools.SetWorkspaceReadStrict(cfg.WorkspaceStrictRead)
+	executor.SetWorkspaceDir(wsDir)
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		log.Printf("workspace: mkdir %s failed: %v (工具仍按该目录解析相对路径，围栏照常生效)", wsDir, err)
+		return wsDir
+	}
+	if err := os.Chdir(wsDir); err != nil {
+		log.Printf("workspace: chdir %s failed: %v", wsDir, err)
+		return wsDir
+	}
+	log.Printf("workspace ready: dir=%s strict=%v strict_read=%v allow=%v data_dir=%s (bash 围栏 best-effort，非 OS 级沙箱)",
+		wsDir, cfg.WorkspaceStrict, cfg.WorkspaceStrictRead, cfg.WorkspaceAllow, dataDir)
+	return wsDir
+}
+
 // runDaemon 是守护进程主体：接线完成后阻塞运行，直到 ctx 被取消（Windows 服务
 // Stop/Shutdown）或收到平台信号，然后统一做优雅关停（取消后台循环、HTTP Shutdown、
 // gw.Stop、账本与日志文件随 defer 收尾）后返回。交互式与服务化共用这一段代码。
@@ -483,6 +510,9 @@ func runDaemon(ctx context.Context, shadowFlag bool, dataDirFlag, listenFlag str
 	// 返回的 closeLog 在 runDaemon 返回（defer）时恢复 writer 并关闭日志文件。
 	closeLog := setupLogging(dataDir)
 	defer closeLog()
+	// 阶段 10：工作区（Windows 默认 C:\007-Workspace）。建目录 + 切进程 cwd +
+	// 注入原生工具路径围栏 / 执行器默认目录；失败只记日志不 fatal（见 setupWorkspace）。
+	setupWorkspace(cfg, dataDir)
 	// 外部追加层：与 AGENTS.md 同目录（step1/src/prompts-append），默认全空。
 	prompt.SetAppendEnabled(prompt.Enabled(cfg.Mode))
 	prompt.SetAppendDir(resolveAppendDir(dataDir))

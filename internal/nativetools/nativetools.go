@@ -57,11 +57,17 @@ func Dispatch(ctx context.Context, name string, args []string, dir string) (stri
 }
 
 // resolve joins dir with path when path is relative.
+// 阶段 10：工作区启用后，dir 为空（或严格模式下 dir 越出允许根）时基准目录
+// 回落到 WORKSPACE_DIR；工作区未启用时保持旧行为（dir 为空 => 进程 cwd）。
 func resolve(dir, path string) string {
-	if filepath.IsAbs(path) || dir == "" {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	base := effectiveDir(dir)
+	if base == "" {
 		return path
 	}
-	return filepath.Join(dir, path)
+	return filepath.Join(base, path)
 }
 
 // ---------- read (same compression as lean-ctx) ----------
@@ -125,6 +131,9 @@ func toolRead(args []string, dir string) (string, string, int) {
 		return "", "read: 缺路径参数", 2
 	}
 	path := resolve(dir, args[0])
+	if err := checkReadPath(path); err != nil {
+		return "", err.Error(), 1
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Sprintf("read: 文件不存在: %s", args[0]), 1
@@ -195,12 +204,18 @@ func toolBash(ctx context.Context, args []string, dir string) (string, string, i
 		return "", "bash: 缺命令参数（整条 shell 命令放一个参数里）", 2
 	}
 	cmdStr := strings.Join(args, " ")
+	// 阶段 10：bash 的默认 cwd = 工作区；严格模式下对命令串做 best-effort 越界
+	// 检查（不是 OS 级沙箱，边界见 workspace.go 顶部说明）。
+	cwd := effectiveDir(dir)
+	if err := checkBashCommand(cmdStr, cwd); err != nil {
+		return "", err.Error(), 1
+	}
 	// 600s cap, same as the old bash-tool.py; ctx timeout still applies.
 	cctx, cancel := context.WithTimeout(ctx, 600*time.Second)
 	defer cancel()
 	cmd := shellCommand(cctx, cmdStr)
-	if dir != "" {
-		cmd.Dir = dir
+	if cwd != "" {
+		cmd.Dir = cwd
 	}
 	// 2026-12-07 修（P1）：
 	// ① 进程组/作业对象（internal/procgroup）：子进程自成一组，超时能按组杀，
@@ -268,6 +283,9 @@ func toolWrite(args []string, dir string) (string, string, int) {
 		return "", "write: 需要 [路径, 内容] 两个参数", 2
 	}
 	path := resolve(dir, args[0])
+	if err := checkWritePath(path); err != nil {
+		return "", err.Error(), 1
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Sprintf("write: 建目录失败: %v", err), 1
 	}
@@ -284,6 +302,12 @@ func toolEdit(args []string, dir string) (string, string, int) {
 		return "", "edit: 需要 [路径, 旧内容, 新内容] 三个参数", 2
 	}
 	path := resolve(dir, args[0])
+	if err := checkWritePath(path); err != nil {
+		return "", err.Error(), 1
+	}
+	if err := checkReadPath(path); err != nil {
+		return "", err.Error(), 1
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Sprintf("edit: 读失败: %v", err), 1
@@ -355,6 +379,9 @@ func toolFind(args []string, dir string) (string, string, int) {
 		}
 	}
 	rootFull := resolve(dir, root)
+	if err := checkReadPath(rootFull); err != nil {
+		return "", err.Error(), 1
+	}
 	found := []string{}
 	err := filepath.WalkDir(rootFull, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -411,6 +438,9 @@ func toolLs(args []string, dir string) (string, string, int) {
 		target = args[0]
 	}
 	full := resolve(dir, target)
+	if err := checkReadPath(full); err != nil {
+		return "", err.Error(), 1
+	}
 	entries, err := os.ReadDir(full)
 	if err != nil {
 		return "", fmt.Sprintf("ls: 读目录失败: %v", err), 1
@@ -453,6 +483,9 @@ func toolGrep(args []string, dir string) (string, string, int) {
 	matches := []string{}
 	for _, p := range paths {
 		full := resolve(dir, p)
+		if err := checkReadPath(full); err != nil {
+			return "", err.Error(), 1
+		}
 		info, err := os.Stat(full)
 		if err != nil {
 			continue

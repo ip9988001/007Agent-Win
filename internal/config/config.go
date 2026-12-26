@@ -82,6 +82,19 @@ type Config struct {
 	// 不装工具清单与宪法。只在 MODE=unrestricted 下生效；safe 档一律关。
 	// .env 写 DIRECT=off 可关。
 	Direct bool
+	// WorkspaceDir 是 007 的工作区目录（阶段 10）。Windows 默认 C:\007-Workspace；
+	// 非 Windows 默认空（旧行为：不切目录、不做路径围栏）。由 WORKSPACE_DIR 配置。
+	WorkspaceDir string
+	// WorkspaceStrict 为 true（默认）时 nativetools 的写/改/删和 bash 命令被限制在
+	// 工作区与 WORKSPACE_ALLOW 白名单内；WORKSPACE_STRICT=0 关闭围栏（仍保留工作区
+	// 作为相对路径/默认 cwd）。读默认放开，见 WorkspaceStrictRead。
+	WorkspaceStrict bool
+	// WorkspaceAllow 是额外允许读写的目录白名单（WORKSPACE_ALLOW，';' 分隔）。
+	// 数据目录下的 data\workspace、data\artifacts 由 nativetools 自动放行。
+	WorkspaceAllow []string
+	// WorkspaceStrictRead 是更严模式（WORKSPACE_STRICT_READ=1，默认 false）：
+	// 读（read/ls/find/grep）也不许越出工作区与白名单。
+	WorkspaceStrictRead bool
 }
 
 // Defaults 返回带默认值的配置。
@@ -89,6 +102,8 @@ func Defaults() *Config {
 	return &Config{
 		WorkerModel:           "deepseek-flash",
 		DataDir:               DefaultDataDir(),
+		WorkspaceDir:          DefaultWorkspaceDir(),
+		WorkspaceStrict:       true,
 		ListenAddr:            "127.0.0.1:6262",
 		MergeWindow:           60 * time.Second,
 		ForcedWake:            180 * time.Second,
@@ -126,6 +141,8 @@ func Load() (*Config, error) {
 	}
 	if path == "" {
 		cfg.Missing = []string{"WORKER_MODEL", "DATA_DIR", "LISTEN_ADDR"}
+		// 没有 .env 文件时，进程环境变量里的 WORKSPACE_* 仍要生效。
+		applyWorkspaceEnvOverrides(cfg)
 		return cfg, nil
 	}
 	cfg.EnvFile = path
@@ -237,7 +254,64 @@ func Load() (*Config, error) {
 	if v, ok := kv["BACKUP_REPO_DIR"]; ok {
 		cfg.BackupRepoDir = strings.TrimSpace(v)
 	}
+	// 工作区（阶段 10）：.env 先行，进程环境变量再覆盖（与 SHADOW_MODE 同口径）。
+	// 空值不覆盖默认（Windows 仍是 C:\007-Workspace；非 Windows 仍是空=旧行为）。
+	if v, ok := kv["WORKSPACE_DIR"]; ok && strings.TrimSpace(v) != "" {
+		cfg.WorkspaceDir = strings.TrimSpace(v)
+	}
+	if v, ok := kv["WORKSPACE_STRICT"]; ok {
+		if b, ok := parseBoolFlag(v); ok {
+			cfg.WorkspaceStrict = b
+		}
+	}
+	if v, ok := kv["WORKSPACE_ALLOW"]; ok && strings.TrimSpace(v) != "" {
+		cfg.WorkspaceAllow = SplitWorkspaceAllow(v)
+	}
+	if v, ok := kv["WORKSPACE_STRICT_READ"]; ok {
+		if b, ok := parseBoolFlag(v); ok {
+			cfg.WorkspaceStrictRead = b
+		}
+	}
+	applyWorkspaceEnvOverrides(cfg)
 	return cfg, nil
+}
+
+// applyWorkspaceEnvOverrides 用进程环境变量覆盖工作区配置（.env 先行、环境变量再覆盖）。
+func applyWorkspaceEnvOverrides(cfg *Config) {
+	if v := strings.TrimSpace(os.Getenv("WORKSPACE_DIR")); v != "" {
+		cfg.WorkspaceDir = v
+	}
+	if v := os.Getenv("WORKSPACE_STRICT"); v != "" {
+		if b, ok := parseBoolFlag(v); ok {
+			cfg.WorkspaceStrict = b
+		}
+	}
+	if v := os.Getenv("WORKSPACE_ALLOW"); strings.TrimSpace(v) != "" {
+		cfg.WorkspaceAllow = SplitWorkspaceAllow(v)
+	}
+	if v := os.Getenv("WORKSPACE_STRICT_READ"); v != "" {
+		if b, ok := parseBoolFlag(v); ok {
+			cfg.WorkspaceStrictRead = b
+		}
+	}
+}
+
+// SplitWorkspaceAllow 把 WORKSPACE_ALLOW 的 ';' 分隔值拆成目录列表：
+// 去空白、去成对引号、丢空项。不做路径绝对化（由 nativetools.SetWorkspace 做）。
+func SplitWorkspaceAllow(v string) []string {
+	parts := strings.Split(v, ";")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if len(p) >= 2 && p[0] == p[len(p)-1] && (p[0] == '"' || p[0] == '\'') {
+			p = p[1 : len(p)-1]
+		}
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // parseBoolFlag 认 1/true/yes/on 为真，0/false/no/off 为假，其余忽略（走默认值）。
@@ -284,6 +358,22 @@ func parseEnvFile(path string) (map[string]string, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// ResolveWorkspaceDir 返回绝对化后的工作区目录；空串表示未启用工作区（旧行为）。
+func (c *Config) ResolveWorkspaceDir() string {
+	d := strings.TrimSpace(c.WorkspaceDir)
+	if d == "" {
+		return ""
+	}
+	if filepath.IsAbs(d) {
+		return filepath.Clean(d)
+	}
+	abs, err := filepath.Abs(d)
+	if err != nil {
+		return d
+	}
+	return abs
 }
 
 // ResolveDataDir 返回绝对化后的数据目录（不存在不创建，由调用方建）。
