@@ -384,3 +384,39 @@ Remove-Item Env:GOOS,Env:GOARCH
 - **线上脚本隔离冒烟（`C:\_e2e10b`）**：从 `raw.githubusercontent.com/ip9988001/007Agent-Win/v1.0.1/install.ps1` 下载真实 bootstrap（与本地 `install.ps1` sha256 一致），用 Release zip 执行同 8.3 的隔离安装参数（`-InstallDir C:\_e2e10b\sa007`、`-WorkspaceDir C:\_e2e10b\workspace`、`-SkipOllama -SkipService -SkipKeys -NoElevate -Tools core -NonInteractive -TaskPrefix t10b`）→ 完成；`C:\_e2e10b\sa007\repo` 持久存在（含 `install\install-007.ps1`、`tools\scripts` 19 项），`wrappers\t10b-heartbeat.cmd` 的 `cd /d "C:\_e2e10b\sa007\repo"`，`.env` 有 `WORKSPACE_DIR=C:\_e2e10b\workspace` / `WORKSPACE_STRICT=1`，`%TEMP%` 无残留；`schtasks /Run /TN t10b-heartbeat` 写 `heartbeat-run: wrote C:\_e2e10b\data\heartbeat.json gateway_ok=true`；随后同前缀 `-Uninstall` 删 6 个任务、清 TEMP 标志。
 - **Release exe 隔离实例**（`C:\_e2e10b\sa007\bin\super-agent.exe --data-dir C:\_e2e10b\data --listen 127.0.0.1:6296`）：`GET /` **200**（75,589 bytes）；日志 `workspace ready: dir=C:\_e2e10b\workspace strict=true ...`、`registry ready: 131 entries`、`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`、`registry probe: 71 checked, 71 ok, 0 failed`、`gateway ready: listening 127.0.0.1:6296`；repo 副本内临时 `TestE2EWorkspace` PASS（相对写落工作区、绝对路径与 `..` 越界被拒）。
 - **清理与生产复核**：实例已停（6295/6296 无监听）、`C:\_e2e10b` 删除、TEMP 无 `007Agent-Win-*`；Machine/User 环境变量与 PATH 按安装前快照恢复；生产 `super-agent` 服务 **Running**、`GET http://127.0.0.1:6262/` **200**、7 个 `sa007` 任务仍在。
+
+## 九、阶段 11：单文件安装器 `007Agent-Win-Setup.exe`（v1.0.2，2026-12-27）
+
+目标：在保持现有 `007Agent-Win-win64.zip` 与一行式 `irm ... | iex` 可用的前提下，新增 Inno Setup 单文件安装器，并作为 v1.0.2 Release 的第二个资产发布。
+
+### 9.1 改动
+
+| 文件 | 变更 |
+| --- | --- |
+| `installer/007Agent-Win-Setup.iss`（新） | Inno Setup 6 脚本：`AppName=007 Agent (Windows Native)`、`AppVersion` 可由 `/DMyAppVersion` 注入、`DefaultDirName=C:\sa007`、`DefaultGroupName=007 Agent`、`ArchitecturesInstallIn64BitMode=x64compatible`、`PrivilegesRequired=admin`、`OutputBaseFilename=007Agent-Win-Setup`、`Compression=lzma2/max`、`SolidCompression=yes`；`Uninstallable=no`（服务/任务由项目脚本管理）。`[Files]` 以 `dontcopy` 内嵌 `dist\007Agent-Win-win64.zip` 与根 `install.ps1`，`PrepareToInstall` 用 `ExtractTemporaryFile` 取出到 `{tmp}` 后运行。 |
+| 同上（`[Code]`） | 自定义页：默认目录页（`C:\sa007`）、工作区目录（默认 `C:\007-Workspace`）、工具范围（全部 39 项 / 核心 10 项）、Ollama + `qwen3-embedding:0.6b`（复选框默认勾选）、`DEEPSEEK_API_KEY` 密码框（可留空，说明文字“可留空，装完到 WebUI 设置里填并重启服务。”）。自定义参数 `/Workspace` `/Tools` `/SkipOllama` `/SkipService` `/SkipTasks` `/TaskPrefix` `/Listen` `/ToolsDir` `/DataDir` `/EnvFile` `/PlaywrightDir` `/DeepSeekKey` `/NoOpen`。`Exec(powershell.exe ... -NoElevate -NonInteractive, SW_SHOWNORMAL, ewWaitUntilTerminated)` 可见控制台运行 `install.ps1`；退出码非 0 或缺 `{app}\bin\super-agent.exe` / `{app}\repo\install\install-007.ps1` 时 `MsgBox` 报错并返回错误（不进入完成页、非 0 退出）。完成页 `[Run]` 复选框默认勾选，`ShellExec` 打开 `http://127.0.0.1:6262/`；`/SkipService` 或 `/NoOpen` 时隐藏。 |
+| `.github/workflows/release.yml` | 在原有 zip 组装步骤后新增 `Install Inno Setup`（`choco install innosetup -y --no-progress` + 探测 `ISCC.exe`）和 `Build single-file installer (Inno Setup)`（tag 去 `v` 作为 `MyAppVersion`，`ISCC /DMyAppVersion=<version> installer\007Agent-Win-Setup.iss` → `dist\007Agent-Win-Setup.exe`，断言存在且 >10MB，打印 SHA256）。`Create GitHub Release` 的 `files` 同时上传 zip 与 Setup.exe，`overwrite_files: true`。原 zip 打包/上传逻辑不动。 |
+| `.gitignore` | 忽略 `/dist/`（构建产物不入库）。 |
+| `README.md` | 新增「单文件安装器（Release：`007Agent-Win-Setup.exe`）」章节：下载、一次 UAC、向导选项/默认值、可见 PowerShell 进度窗口、完成页打开 WebUI、静默参数与自定义参数；原有「一行式安装」与 zip 说明保留。 |
+| `PUBLISHING.md` | 新增 §7：Release 双资产（zip + Setup.exe）、CI 构建步骤、本地复现、向导/静默参数、验收流程。 |
+| `CHANGELOG.md` | 新增 `[v1.0.2]`。 |
+| `STATUS.md` | 本阶段记录。 |
+
+### 9.2 本地编译与隔离 e2e（`C:\_e2e11`）
+
+- **本地编译**：Inno Setup 6.7.4 下载并静默安装到 `X:\000777\tools\inno`（exit 0）；用 release 同构 zip（`git archive HEAD` + 带内置 `PROMPT_KEY` 的 `dist/super-agent.exe` + `RELEASE-WIN64.txt`）作为 payload，`ISCC /DMyAppVersion=1.0.2 installer\007Agent-Win-Setup.iss` exit 0，产出 `dist\007Agent-Win-Setup.exe`（61,063,112 bytes，sha256 `7d3f055499f4903f3b4e202ec840ba1b58dbcf3312e165a859afecf2e49c4e14`）。
+- **成功路径（`PrepareToInstall` 最终版）**：静默安装到 `C:\_e2e11\sa007_final`（`/Tools=core`、工作区 `C:\_e2e11\workspace_final`、`/ToolsDir=C:\_e2e11\tools`、`/DataDir=C:\_e2e11\data_final`、`/EnvFile=C:\_e2e11\sa007_final.env`、`/SkipOllama /SkipService /SkipTasks /SkipKeys /NoOpen`）→ exit 0（工具已缓存的二次运行 71.7s；全新目录首次 212.7s）；`{app}\bin\super-agent.exe`、`{app}\repo\install\install-007.ps1`（`tools\scripts` 19 项）存在，**无 `unins000.exe`**（`Uninstallable=no`）；`.env`：`DATA_DIR=C:\_e2e11\data_final`、`WORKSPACE_DIR=C:\_e2e11\workspace_final`、`WORKSPACE_STRICT=1`、`DEEPSEEK_API_KEY=sk-placeholder-set-in-webui`、无 `PROMPT_KEY`；`%TEMP%` 无 `007Agent-Win-*` 残留。
+- **失败路径**：故意传非法 `/ToolsDir=C:\_e2e11\bad<dir>` → Setup **exit 7**（非 0），`failapp\bin\super-agent.exe` 不存在、无完成页、无 uninstaller，`%TEMP%` 无残留；证明失败不会被当成成功。
+- **隔离实例（端口 6294）**：以安装后的 exe（无 `PROMPT_KEY` 进程 env，占位 DEEPSEEK）在刷新后的 Machine+User PATH 下启动：`GET /` **200**（76,975 bytes）、`GET /sessions` **200** `[]`；日志 `workspace ready: dir=C:\_e2e11\workspace strict=true ...`、`registry ready: 131 entries`、`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`、`registry probe: 71 checked, 71 ok, 0 failed`、`llm ready`、`agent ready`、`gateway ready: listening 127.0.0.1:6294`。停止后 6294 无监听。
+- **工具报告**：`-Tools core` 结果为 `ok=3 / skipped=1 / present=4 / installed=5 / failed=1`，唯一 `failed=python3`（本机已注册 `PythonCore 3.11`，python.org 安装器返回 0 但隔离目录无 `python.exe`，与阶段 10 同因，与本轮改动无关）。
+- **清理与环境**：Machine 13 个值变化、User 0 个值变化，按安装前快照恢复后逐项比对 **machine_mismatch=0 / user_mismatch=0**；`C:\_e2e11` 已删除，6294 无监听；生产 `super-agent` 服务 Running、`GET http://127.0.0.1:6262/` 200、Ollama `11434/api/tags` 200、7 个 `sa007` 任务仍在。
+
+### 9.3 回归
+
+- `go build ./...`（windows/amd64）exit 0；`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...` exit 0；`go vet ./...` exit 0；`go test ./... -count=1` exit 0（23 个有测试包全部 ok，0 FAIL）。
+- `verify-windows.ps1 -InstallDir X:\000777\sa007 -ToolsDir X:\000777\tools -DataDir X:\000777\sa007-data -EnvFile X:\000777\super-agent.env` → **26 PASS / 0 FAIL**，`[VERIFY RESULT] PASS`。
+- 所有修改/新增 `.ps1` 均未改动（既有 `install.ps1` 等仍 UTF-8 with BOM + PS5.1 AST 0 错）；`installer\007Agent-Win-Setup.iss` 为 UTF-8 with BOM，`release.yml` 经 PyYAML 解析通过（7 个步骤）。
+
+### 9.4 发版与线上验收（v1.0.2）
+
+（发版进行中，完成后回填 Actions run、Release 资产大小/SHA256 与真实 Setup.exe 的 `C:\_e2e11b` 隔离验收结果。）

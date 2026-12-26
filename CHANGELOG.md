@@ -2,6 +2,12 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.2] - 2026-12-27
+
+### Added
+- 单文件安装器 `007Agent-Win-Setup.exe`（Inno Setup 6，`installer/007Agent-Win-Setup.iss`）：内嵌 `007Agent-Win-win64.zip` 与根 `install.ps1`，默认安装目录 `C:\sa007`、一次 UAC，向导可选工作区、工具范围（all/core）、Ollama + `qwen3-embedding:0.6b`、可留空的 `DEEPSEEK_API_KEY`，完成页默认勾选打开 WebUI；支持 `/VERYSILENT` 及 `/Tools` `/Workspace` `/SkipOllama` `/SkipService` `/SkipTasks` `/NoOpen` `/DeepSeekKey` 等自动化参数。
+- `.github/workflows/release.yml` 在原有 zip 之后安装 Inno Setup、编译并随 Release 同时上传 `007Agent-Win-Setup.exe`；`README.md` / `PUBLISHING.md` 增加单文件安装器与资产说明。原有 zip 和一行式 `irm ... | iex` 保持不变。
+
 ## [v1.0.1] - 2026-12-27
 
 ### Added

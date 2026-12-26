@@ -191,6 +191,30 @@ refine loop started: daily 04:00 Beijing
 
 不再需要 WSL2。Windows 原生适配按 L1（编译/执行层）→ L2（安装/工具）→ L3（服务化/计划任务/升级回滚）完成，细节见 `L2-REPORT.md`、`L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。
 
+### 单文件安装器（Release：`007Agent-Win-Setup.exe`）
+
+v1.0.2 起，Release 除 `007Agent-Win-win64.zip` 外还提供单文件安装器 `007Agent-Win-Setup.exe`（Inno Setup 6 构建，内嵌同一份 zip 与 `install.ps1`）。适合直接双击安装，不需要手敲 PowerShell 命令。
+
+1. 从 [Releases](https://github.com/ip9988001/007Agent-Win/releases/latest) 下载 `007Agent-Win-Setup.exe`，双击运行；Windows 10/11/Server 64 位。UAC 只弹一次：安装器以管理员权限运行，后续 `install.ps1 -NoElevate` 子进程继承权限，不再弹 UAC。
+2. 向导选项：
+   - **安装目录**（Inno 默认目录页）：默认 `C:\sa007`；组件在 `<InstallDir>\bin\super-agent.exe`，持久仓库在 `<InstallDir>\repo`。
+   - **工作区目录**：默认 `C:\007-Workspace`，传给 `-WorkspaceDir`。
+   - **工具范围**：`全部工具（39 项，推荐）`（默认）或 `仅核心工具（10 项）`，分别对应 `-Tools all` / `-Tools core`。
+   - **Ollama + qwen3-embedding:0.6b**：复选框默认勾选；取消勾选传 `-SkipOllama`。
+   - **DEEPSEEK_API_KEY**：密码输入框，**可留空**；留空时传 `-SkipKeys`，安装器写入占位 `sk-placeholder-set-in-webui`，装完到 WebUI 设置里填并重启服务即可。
+3. 点 Install 后会弹出**可见的 PowerShell 窗口**，显示所选工具（全部 39 项或核心 10 项）与 Ollama（如勾选，约 2GB+）的下载/安装进度：请在该窗口查看进度，**不要关闭**，等它自动结束回到向导。退出码非 0 时安装器弹出错误，不显示完成页。
+4. 完成后完成页的「打开 007 Agent WebUI」复选框**默认勾选**，点 Finish 会打开 `http://127.0.0.1:6262/`；若用了 `/SkipService`，不会显示打开选项，完成页会提示手动启动。
+
+静默/自动化安装（e2e 或批量部署）：
+
+```powershell
+.\007Agent-Win-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `
+  /DIR=C:\sa007 /Tools=core /Workspace=C:\007-Workspace `
+  /SkipOllama /NoOpen
+```
+
+自定义参数：`/Tools=core|all`、`/Workspace=<dir>`、`/SkipOllama`、`/SkipService`、`/SkipTasks`、`/TaskPrefix=<prefix>`、`/Listen=<addr>`、`/ToolsDir=<dir>`、`/DataDir=<dir>`、`/EnvFile=<path>`、`/PlaywrightDir=<dir>`、`/NoOpen`、`/DeepSeekKey=<key>`。`/DeepSeekKey=` 会出现在进程命令行里，日常安装优先用向导密码框或在 WebUI 里填写；静默且不传 key 时安装器自动按留空处理（写占位）。安装器复用 `install.ps1` 的持久仓库部署、工具安装、Ollama、服务、计划任务与就绪探测；**不注册 Inno 卸载器**（服务与计划任务由项目脚本管理），卸载用 `install\install-tasks.ps1 -Uninstall`、`install\uninstall-service.ps1`，再清理安装目录/数据目录。
+
 ### 一行式安装（Release 预编译版：免 Go / 免 Git / 免 PROMPT_KEY）
 
 前置：Windows 10/11（或 Server）64 位、联网、管理员 PowerShell（非管理员时脚本会自己弹 UAC 提权；不能提权时加 `-NoElevate`）。不需要装 Go / Git，也不需要配置 `PROMPT_KEY`。

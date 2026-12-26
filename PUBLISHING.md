@@ -152,3 +152,61 @@ Secret 只被 workflow 以环境变量 `$env:PROMPT_KEY` 传给 `go build -ldfla
 - **fork 仓库**：要自己配 Secret `PROMPT_KEY`（或自己重新封存提示词资产得到新 key），否则打出的 Release exe 没有内置 key；`install.ps1 -Repo <你的owner>/<你的repo>` 可直接指向 fork。
 - **源码构建（`git clone` + `install-windows.ps1` / `go build`）**：不带内置 key，必须设环境变量 `PROMPT_KEY`（`.env` 或系统环境变量），与 1b 之前完全一致。
 - **源码克隆里有 `bin\super-agent.exe`**：`install-007.ps1` 默认直接复制、不调用 `go build`（改代码后要重装请加 `-ForceBuild`）；也可显式 `-PrebuiltExe <path>`。
+
+## 7. 单文件安装器与 Release 资产（v1.0.2 起）
+
+从 **v1.0.2** 起，每个 Windows Release 同时发布两个资产，原有 `007Agent-Win-win64.zip` 与一行式 `irm ... | iex` 均保留：
+
+| 资产 | 说明 |
+| --- | --- |
+| `007Agent-Win-win64.zip` | 预编译 zip：完整仓库树 + `bin/super-agent.exe` + 根 `install.ps1` + `RELEASE-WIN64.txt`。供一行式 bootstrap 与手动离线安装使用。 |
+| `007Agent-Win-Setup.exe` | Inno Setup 6 单文件安装器：内嵌同一份 zip（`{tmp}` 消费后删除）与根 `install.ps1`，双击后一次 UAC，向导收集工作区/工具范围/Ollama/DeepSeek key，再以可见 PowerShell 窗口调用 `install.ps1 -ReleaseZipPath ...`。 |
+
+### 7.1 CI 构建（`.github/workflows/release.yml`）
+
+`release-windows`（`windows-latest`）在原有 zip 组装步骤之后新增：
+
+1. `Install Inno Setup`：`choco install innosetup -y --no-progress`，并探测 `C:\Program Files (x86)\Inno Setup 6\ISCC.exe`（或 `Program Files` / Chocolatey 目录）。
+2. `Build single-file installer (Inno Setup)`：tag 版本去掉前缀 `v`（如 `v1.0.2` → `1.0.2`，workflow_dispatch 用 `0.0.0`），执行
+   `ISCC.exe /DMyAppVersion=<version> installer\007Agent-Win-Setup.iss`，脚本的 `OutputDir=..\dist` 解析到仓库 `dist\007Agent-Win-Setup.exe`；断言文件存在且大于 10MB，并打印 SHA256。
+3. `Create GitHub Release`：`softprops/action-gh-release@v2` 的 `files` 同时包含
+   `dist/007Agent-Win-win64.zip` 与 `dist/007Agent-Win-Setup.exe`（`fail_on_unmatched_files: true`、`overwrite_files: true`），重跑时覆盖同名资产而不删除旧资产。
+
+### 7.2 本地复现构建
+
+前置：Inno Setup 6.3+（`x64compatible` 需要；本轮本地用 6.7.4 验证）与已构建的 `dist/007Agent-Win-win64.zip`。在仓库根执行：
+
+```powershell
+& 'X:\000777\tools\inno\ISCC.exe' '/DMyAppVersion=1.0.2' 'installer\007Agent-Win-Setup.iss'
+Get-Item .\dist\007Agent-Win-Setup.exe
+Get-FileHash .\dist\007Agent-Win-Setup.exe -Algorithm SHA256
+```
+
+`installer\007Agent-Win-Setup.iss` 的 `[Files]` 读取 `..\dist\007Agent-Win-win64.zip` 与 `..\install.ps1`，因此编译前先把 zip 放到 `dist\`；`.gitignore` 已忽略 `/dist/`，构建产物不入库。
+
+### 7.3 向导与静默参数
+
+- 标准 Inno 参数：`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=<InstallDir>`。
+- 向导自定义页默认值：安装目录 `C:\sa007`（`DefaultDirName`）、工作区 `C:\007-Workspace`、工具 `all`（39 项）/ `core`（10 项）、Ollama + `qwen3-embedding:0.6b` 勾选、`DEEPSEEK_API_KEY` 密码框留空、完成页「打开 WebUI」勾选。
+- 自定义参数（覆盖向导默认值，亦可用于静默测试）：`/Tools=core|all`、`/Workspace=<dir>`、`/SkipOllama`、`/SkipService`、`/SkipTasks`、`/TaskPrefix=<prefix>`、`/Listen=<addr>`、`/ToolsDir=<dir>`、`/DataDir=<dir>`、`/EnvFile=<path>`、`/PlaywrightDir=<dir>`、`/DeepSeekKey=<key>`、`/NoOpen`。
+- 留空 key → 安装器传 `-SkipKeys`，写占位 `sk-placeholder-set-in-webui`；填了 key → 传 `-DeepSeekApiKey`（命令行可见，日常使用向导密码框）。安装器日志/文档不记录 key。
+- 安装阶段在 `PrepareToInstall` 中用 `ExtractTemporaryFile` 把 `{tmp}` payload 取出，再用 `Exec(..., SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode)` 启动 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{tmp}\install.ps1" ... -NoElevate -NonInteractive`；退出码非 0 或缺少 `{app}\bin\super-agent.exe` / `{app}\repo\install\install-007.ps1` 时 `MsgBox` 报错并返回错误字符串，Setup 不进入完成页且以非 0 退出。
+- `/SkipService` 或 `/NoOpen` 时完成页不显示「打开 WebUI」复选框；正常安装默认勾选，点 Finish 由 `[Run]` 的 `postinstall shellexec nowait` 打开 `http://127.0.0.1:6262/`。
+- 安装器由 `install.ps1` 完成实际安装，**未注册 Inno 卸载器**（`Uninstallable=no`），避免通用卸载器误删/漏删服务与计划任务；卸载用项目脚本（`install\install-tasks.ps1 -Uninstall`、`install\uninstall-service.ps1`）。
+
+### 7.4 发布验收
+
+1. 等 `release`（tag）与 `ci`（tag、main）全 `success`；确认 Release 资产同时含 zip 与 Setup.exe。
+2. 下载 Release 的 `007Agent-Win-Setup.exe` 到独立目录，记录大小与 `Get-FileHash -Algorithm SHA256`，与 GitHub Release asset 的 `digest` 比对。
+3. 用真实 Setup.exe 在隔离目录静默安装（完整覆盖参数示例）：
+
+   ```powershell
+   .\007Agent-Win-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `
+     /DIR=C:\_e2e11b\sa007 /Tools=core /Workspace=C:\_e2e11b\workspace `
+     /ToolsDir=C:\_e2e11b\tools /DataDir=C:\_e2e11b\data `
+     /EnvFile=C:\_e2e11b\sa007.env /PlaywrightDir=C:\_e2e11b\ms-playwright `
+     /SkipOllama /SkipService /SkipTasks /SkipKeys /NoOpen
+   ```
+
+   验证 `{app}\repo` 持久存在、`{app}\bin\super-agent.exe` 可在临时端口启动、`GET /` 200、日志含 `workspace ready` 与 `registry ready: 131 entries`；停进程、恢复 Machine/User 环境变量快照、删除隔离目录。
+4. 复核生产 `http://127.0.0.1:6262/` 与 Ollama `11434` 仍 200、7 个 `sa007` 任务仍在；不要重启机器。
