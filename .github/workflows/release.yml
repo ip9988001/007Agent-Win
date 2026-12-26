@@ -57,9 +57,12 @@ jobs:
           }
           go build -ldflags $ld -o dist/super-agent.exe ./cmd/super-agent
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go build -o dist/ctxread.exe ./cmd/ctxread
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-Item dist/super-agent.exe, dist/ctxread.exe | Select-Object Name, Length | Format-Table -AutoSize
+          # 可选组件：仓库里有 cmd/ctxread 才编（当前仓库没有，跳过）
+          if (Test-Path -LiteralPath 'cmd/ctxread') {
+            go build -o dist/ctxread.exe ./cmd/ctxread
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Get-ChildItem dist -File | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Assemble 007Agent-Win-win64.zip
         env:
@@ -88,6 +91,8 @@ jobs:
           if (Test-Path -LiteralPath 'dist/ctxread.exe') {
             Copy-Item -LiteralPath 'dist/ctxread.exe' -Destination (Join-Path $binDir 'ctxread.exe') -Force
           }
+          # 2') 附带 install.ps1（已在 git archive 的工作树里；这里显式兜底确保一行式脚本一定在包里）
+          Copy-Item -LiteralPath 'install.ps1' -Destination (Join-Path $pkgDir 'install.ps1') -Force
 
           # 3) Release 标记（版本/构建时间/是否内置 key；绝不写 key 本身或其任何片段）
           $builtin = if ($env:HAS_PROMPT_KEY -eq '1') { 'yes' } else { 'no' }

@@ -238,7 +238,7 @@ Bootstrap 参数（全部可覆盖，默认 C: 标准位置）：
 Release 包 `007Agent-Win-win64.zip` 内容（顶层目录 `007Agent-Win-win64/`）：
 
 - 仓库跟踪文件快照（`git archive HEAD`，不含 `.git`）；
-- `bin/super-agent.exe`（Windows amd64 预编译，ldflags `-s -w -X 007-super-agent/internal/prompt.builtinPromptKey=$env:PROMPT_KEY` 注入内置 key）与 `bin/ctxread.exe`；
+- `bin/super-agent.exe`（Windows amd64 预编译，ldflags `-s -w -X 007-super-agent/internal/prompt.builtinPromptKey=$env:PROMPT_KEY` 注入内置 key；仓库若含可选 `cmd/ctxread` 则同时带 `bin/ctxread.exe`）；
 - `RELEASE-WIN64.txt`：version / tag / commit / built_at / `builtin_prompt_key=yes|no`（不含 key）。
 
 Secret `PROMPT_KEY` 未配置时构建仍成功，但 `builtin_prompt_key=no`：此时与源码构建一样需要自己设 `PROMPT_KEY`（环境变量或 `.env`）。
