@@ -2,6 +2,43 @@
 
 一个跑在一台服务器上的全能 Agent：收信、分诊、执行、记忆、记账，一个 Go 进程全包。没有 OS 级沙箱，只有一本账；Windows 默认把日常操作收敛到工作区 `C:\007-Workspace`（`WORKSPACE_STRICT=0` 可关）。
 
+## 安装部署（最快上手）
+
+**Windows（10/11/Server 64 位，管理员 PowerShell）**
+
+1. **方式一（推荐）**：从 [Releases](https://github.com/ip9988001/007Agent-Win/releases/latest) 下载 `007Agent-Win-Setup.exe`，双击安装（只弹一次 UAC）。向导会问安装目录、工作区目录、工具范围（全部 39 项 / 仅核心 10 项）、是否安装 Ollama，以及 DeepSeek Key（**可留空**，装完到 WebUI 里填）。
+2. **方式二（一行式）**：
+
+   ```powershell
+   irm https://raw.githubusercontent.com/ip9988001/007Agent-Win/main/install.ps1 | iex
+   ```
+
+3. **方式三**：下载 `007Agent-Win-win64.zip` 解压后：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File install.ps1
+   ```
+
+**Linux（Debian 12，root）**
+
+```bash
+git clone https://github.com/ip9988001/007Agent-Win.git && cd 007Agent-Win
+sudo bash deploy/deps.sh   # 系统依赖 + Go 1.27.4 + Ollama/qwen3-embedding:0.6b，并调用根目录 install-toolchain.sh 装工具链
+# 配 .env（模板 install/super-agent.env.example）：填 DEEPSEEK_API_KEY、PROMPT_KEY（源码构建必需）等真实值
+sudo mkdir -p /etc/super-agent && sudo cp install/super-agent.env.example /etc/super-agent/.env
+sudo chmod 600 /etc/super-agent/.env && sudoedit /etc/super-agent/.env
+go build -o super-agent ./cmd/super-agent
+# deploy/super-agent.service 内路径写死 /root/super-agent-007，按当前目录替换后安装
+sudo sed "s#/root/super-agent-007#$(pwd)#g" deploy/super-agent.service | sudo tee /etc/systemd/system/super-agent.service >/dev/null
+sudo systemctl daemon-reload && sudo systemctl enable --now super-agent
+systemctl status super-agent --no-pager
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:6262/   # 200
+```
+
+> Linux 侧已通过 `GOOS=linux go build` 与 GitHub Actions（ubuntu-latest）的 `go test`；但上面这组 Linux 实机安装命令**尚未在原生 Linux 实机逐条验证**（命令取自仓库现有资产 `deploy/deps.sh`、`install-toolchain.sh`、`install/super-agent.env.example`、`deploy/super-agent.service`）。默认只监听 `127.0.0.1:6262`（`LISTEN_ADDR` 可改），WebUI 为 `http://127.0.0.1:6262/`，对外开放请走反向代理/防火墙。
+
+---
+
 > ## 铁律：没有 OS 级沙箱，一切可审计
 >
 > 007 假设你信任自己的工具。
