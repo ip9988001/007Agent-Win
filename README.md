@@ -255,6 +255,12 @@ WebUI 右上角齿轮按钮 `⚙` →「工具配置箱」（纯脚本功能，�
 - 接口：`GET /toolbox/check`；`POST /toolbox/install`（`{"ids":[...]}` 或 `{"all_missing":true}`）；SSE `type=toolbox` 实时进度。
 - 网络：下载走 GitHub Release；若机器访问 GitHub 需要代理，在 `super-agent.env` 加入 `HTTPS_PROXY` / `HTTP_PROXY`（例如 `http://127.0.0.1:10808`）与 `NO_PROXY=127.0.0.1,localhost,::1` 后重启服务，再点下载即可。
 
+## 会话回复长度（v1.0.14）
+
+- 会话 `Reply` 全文落库并在 WebUI 完整展示，不再按 2000 字截断；`TaskText` 落库上限 8000 字。
+- 旧会话若历史里只存了前 2000 字，但 `artifacts/<taskID>/reply.md` 保留全文，会话详情会自动优先展示 `reply.md` 全文（无需迁移）。
+- 喂给模型的会话上下文重放仍单独截断为每轮 2000 字，并注明“完整内容见该轮产物”，避免长回复把上下文撑爆，也避免模型误以为后续内容丢失。
+
 ## 仓库结构
 
 ```

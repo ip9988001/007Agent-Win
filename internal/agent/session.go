@@ -35,8 +35,12 @@ const (
 	SessionMaxPrev = 5
 	// SessionStateBackups 是 state 写前备份最多留几份。
 	SessionStateBackups = 3
-	// SessionRoundTextRunes 是 history 里 task_text / reply 单项截断（2000 字）。
+	// SessionRoundTextRunes 是【模型上下文重放】里 task_text / reply 单项截断（2000 字）。
+	// 展示与落库不再使用它：Reply 全文落库；WebUI 会话详情在产物文件更长时优先读
+	// artifacts/<taskID>/reply.md 全文（兼容旧会话，老数据也能恢复完整展示）。
 	SessionRoundTextRunes = 2000
+	// SessionRoundTaskTextStoreRunes 是落库时 task_text 的上限（8000 字）；Reply 不截断。
+	SessionRoundTaskTextStoreRunes = 8000
 	// SessionReplayRounds 是 Run 开始重放最近几轮（与 B1 tailDigestFallback 的 6 轮对齐）。
 	SessionReplayRounds = 6
 )
@@ -54,12 +58,12 @@ type SessionPrev struct {
 type SessionState struct {
 	SessionID string `json:"session_id"`
 	// Title 是会话标题：首轮任务原话前 40 字（旧 state 文件缺这个字段=空）。
-	Title        string        `json:"title,omitempty"`
-	LastTokens   int64         `json:"last_tokens"`
-	CumTokens    int64         `json:"cum_tokens"`
-	Carryover    string        `json:"carryover"`
-	Turns        int           `json:"turns"`
-	LastAt       time.Time     `json:"last_at"`
+	Title      string    `json:"title,omitempty"`
+	LastTokens int64     `json:"last_tokens"`
+	CumTokens  int64     `json:"cum_tokens"`
+	Carryover  string    `json:"carryover"`
+	Turns      int       `json:"turns"`
+	LastAt     time.Time `json:"last_at"`
 	// LastViewedAt 是 WebUI 最近一次查看该会话的时间（阶段 19）：LastAt 晚于它
 	// 就是「有新消息未查看」（侧栏绿点）；查看后变白点。
 	LastViewedAt time.Time     `json:"last_viewed_at,omitempty"`
@@ -474,11 +478,10 @@ func (s *SessionStore) RecordRound(key string, r SessionRound) error {
 		return fmt.Errorf("session: 空 key，拒绝写回")
 	}
 	if r.TaskText != "" {
-		r.TaskText = truncateRunes(r.TaskText, SessionRoundTextRunes)
+		r.TaskText = truncateRunes(r.TaskText, SessionRoundTaskTextStoreRunes)
 	}
-	if r.Reply != "" {
-		r.Reply = truncateRunes(r.Reply, SessionRoundTextRunes)
-	}
+	// 阶段 23：Reply 全文落库，不再按 2000 字截断（WebUI 展示完整；
+	// 喂给模型的上下文由 FormatRounds 单独按 SessionRoundTextRunes 截断）。
 	if r.TS.IsZero() {
 		r.TS = time.Now().UTC()
 	}
@@ -668,6 +671,15 @@ func (s *SessionStore) pruneStateBackupsLocked() error {
 }
 
 // FormatRounds 把最近几轮拼成接续上下文（供 Run 拼进 A2 区或 history）。
+// contextTextForModel 把单轮文本截到模型上下文预算；被截断时注明“完整内容见产物”，
+// 避免模型误以为后续内容没有生成（阶段 23 与展示/落库解耦）。
+func contextTextForModel(s string, limit int) string {
+	if limit <= 0 || len([]rune(s)) <= limit {
+		return s
+	}
+	return truncateRunes(s, limit) + fmt.Sprintf("\n…（上下文仅保留前 %d 字，完整内容见该轮产物）", limit)
+}
+
 func FormatRounds(rounds []SessionRound) string {
 	if len(rounds) == 0 {
 		return ""
@@ -676,7 +688,9 @@ func FormatRounds(rounds []SessionRound) string {
 	b.WriteString("【本会话最近几轮】\n")
 	for i, r := range rounds {
 		fmt.Fprintf(&b, "第 %d 轮 %s（%s，%d+%d token）：任务：%s\n回复：%s\n",
-			i+1, r.TS.Format("2006-01-02 15:04"), r.TaskID, r.TokensIn, r.TokensOut, r.TaskText, r.Reply)
+			i+1, r.TS.Format("2006-01-02 15:04"), r.TaskID, r.TokensIn, r.TokensOut,
+			contextTextForModel(r.TaskText, SessionRoundTextRunes),
+			contextTextForModel(r.Reply, SessionRoundTextRunes))
 	}
 	return b.String()
 }

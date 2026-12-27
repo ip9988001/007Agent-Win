@@ -54,7 +54,8 @@ func (s *SessionStore) workspaceOf(st *SessionState) string {
 	return s.DefaultWorkspace
 }
 
-// SessionRoundView 是会话详情里的一轮（展示用，原文已按 2000 字截断）。
+// SessionRoundView 是会话详情里的一轮（展示用）。Reply 优先取落库全文；旧会话
+// 落库曾被截到 2000 字，若 artifacts/<taskID>/reply.md 更长则直接读产物全文。
 type SessionRoundView struct {
 	TS       time.Time `json:"ts"`
 	TaskID   string    `json:"task_id"`
@@ -65,8 +66,8 @@ type SessionRoundView struct {
 	Reply        string `json:"reply"`
 	Status       string `json:"status"`
 	Title        string `json:"title"`
-	TokensIn  int64     `json:"tokens_in"`
-	TokensOut int64     `json:"tokens_out"`
+	TokensIn     int64  `json:"tokens_in"`
+	TokensOut    int64  `json:"tokens_out"`
 	// CostCNYMilli 是这一轮任务的模型费用（厘），从 expense_ledger 按 task_id 汇总。
 	CostCNYMilli int64 `json:"cost_cny_milli"`
 }
@@ -167,6 +168,25 @@ func (s *SessionStore) originalTaskText(taskID string) string {
 	return truncateRunes(t, 4000)
 }
 
+// replyArtifactText 读该轮完整回复产物 artifacts/<taskID>/reply.md（阶段 23）：
+// 用于旧会话展示恢复（旧版 RecordRound 把 reply 截成 2000 字，但 agent/direct
+// 路径都先把完整回复写进了 reply.md）；不存在/不安全/非 UTF-8 返回空串。
+func (s *SessionStore) replyArtifactText(taskID string) string {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" || filepath.Base(taskID) != taskID || strings.ContainsAny(taskID, `/\`) {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(s.dir, "artifacts", taskID, "reply.md"))
+	if err != nil {
+		return ""
+	}
+	t := strings.TrimSpace(string(data))
+	if t == "" || !utf8.ValidString(t) {
+		return ""
+	}
+	return t
+}
+
 // SessionDetail 返回单个会话的简报 + 最近 n 轮；key 不存在返回 nil。
 func (s *SessionStore) SessionDetail(key string, n int) any {
 	st := s.Snapshot(key)
@@ -185,10 +205,16 @@ func (s *SessionStore) SessionDetail(key string, n int) any {
 	}
 	views := make([]SessionRoundView, 0, len(rounds))
 	for _, r := range rounds {
+		reply := r.Reply
+		// 旧会话兼容：落库被截断过、但 artifacts/<taskID>/reply.md 保留全文时，
+		// 展示优先用完整产物（新会话 Reply 已全文落库，通常长度相同）。
+		if full := s.replyArtifactText(r.TaskID); full != "" && len([]rune(full)) > len([]rune(reply)) {
+			reply = full
+		}
 		v := SessionRoundView{
 			TS: r.TS, TaskID: r.TaskID, TaskText: r.TaskText,
 			OriginalText: s.originalTaskText(r.TaskID),
-			Reply:        r.Reply,
+			Reply:        reply,
 			Status:       r.Status, Title: truncateRunes(titleText(r.TaskText), 40),
 			TokensIn: r.TokensIn, TokensOut: r.TokensOut,
 		}

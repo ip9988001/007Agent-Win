@@ -842,3 +842,25 @@ Remove-Item Env:GOOS,Env:GOARCH
 | Release | run `52084882310` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.13 （Latest；`007Agent-Win-Setup.exe` 61,792,466 B；`007Agent-Win-win64.zip` 61,499,516 B） |
 | 生产升级（2026-12-27 17:03） | `upgrade-rollback.ps1` exit 0；回滚包 `X:\000777\sa007\rollback\20261227-170323`；新 exe 14,304,768 B / sha256 `9D55613D9BF6947B1868B87AAE9DC4C380E6C09744BA419238C991B34D548506`；服务 RUNNING；`GET /` 200（121,645 B）；`GET /toolbox/check`：`total=36 ok=5 missing=31`、`ce-ce77` ok、`runtime-7zip` ok、36 项说明全非空；生产脚本仍在（`X:\000777\sa007\install-all-tools.bat/.ps1`）；`/env/doctor` ok 正常 7。 |
 
+## 阶段 23：会话回复 2000 字截断修复——展示与模型上下文解耦（v1.0.14，2026-12-27）
+
+### 23.1 背景与根因
+- 用户反馈会话「“U:\AAAAAAA-DSH-DSH\2026最新工厂价格.xlsx”看看这里」中，首轮产品清单只显示到第 33 行「33 | 3…」，而开头写总数 53 条/42 个产品名。
+- 只读排查确认：模型已生成完整回复 **5114 字符 / 6744 字节**（`artifacts/ui-my5hqm63-es5g/reply.md`、`workspace/ui-my5hqm63-es5g/report.md`）；`RecordRound` 在落库前把 `Reply`/`TaskText` 截成 `SessionRoundTextRunes=2000` 字，且 WebUI 展示与模型上下文重放共用这份截断数据 → 对话只显示 2000 字，后续轮次模型也误以为 34–53 行未生成。
+- 当时最新一轮（17:33）助手称“超过输出长度上限从尾部截断、后 20 行没留存”并不准确：模型输出未设 2000 字限制，完整内容一直保存在产物文件。
+
+### 23.2 改动
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/agent/session.go` | `SessionRoundTextRunes=2000` 注释改为「模型上下文重放」专用，新增 `SessionRoundTaskTextStoreRunes=8000`；`RecordRound` 不再截断 `Reply`（全文落库）、`TaskText` 上限 8000；`FormatRounds` 通过 `contextTextForModel` 把 `TaskText`/`Reply` 截到 2000 字并注明「上下文仅保留前 2000 字，完整内容见该轮产物」。 |
+| `internal/agent/session_view.go` | 新增 `replyArtifactText(taskID)`（安全读 `artifacts/<taskID>/reply.md`，校 UTF-8）；`SessionDetail` 若产物全文比落库 reply 长则展示产物全文（兼容旧会话，无需迁移）。 |
+| 测试 | `session_test.go`：`TestSessionRound_FullReplyAndContextTruncation`（Reply 3000 字全文落库/展示；TaskText 9000→8000 落库；模型上下文仍截 2000 并带提示）；`session_view_test.go`：`TestSessionDetailLegacyReplyFromArtifact`（旧会话回读产物全文 3000+ 字，历史不被改写，模型上下文仍截 2000）。 |
+
+### 23.3 本地验收
+- `go build ./...`、`go vet ./...`、`GOOS=linux go build ./...`、`go test ./... -count=1` 全过；`verify-windows.ps1` 34 PASS / 0 FAIL。
+- 预期生产升级后：`GET /sessions/ui-my5dfwvv-cxn4?n=20` 的 round0 `reply` 从 2000 字恢复为 5114 字（含 53 行完整表格），刷新 WebUI 即见全文。
+
+### 23.4 发布与生产升级
+- 待打 tag `v1.0.14` / Release / 生产升级（记录随后补）。
+

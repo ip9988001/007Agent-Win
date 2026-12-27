@@ -2,6 +2,15 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.14] - 2026-12-27
+
+### Fixed
+- **单条回复超过 2000 字被截断（阶段 23）**：原 `RecordRound` 在写会话历史前把 `TaskText`/`Reply` 都截成 `SessionRoundTextRunes=2000` 字，导致 WebUI 对话只显示前 2000 字（如 53 行产品表格断在第 33 行），且后续轮次模型重放历史时也只看到截断后的内容。修复为「展示与模型上下文解耦」：
+  - `RecordRound`：`Reply` **全文落库**（不再截断）；`TaskText` 落库上限提高到 `SessionRoundTaskTextStoreRunes = 8000` 字。
+  - `FormatRounds`（喂给模型的会话上下文重放）：仍按 `SessionRoundTextRunes = 2000` 字截断 `TaskText`/`Reply`，并在截断时注明「上下文仅保留前 2000 字，完整内容见该轮产物」，避免模型误以为后续内容没生成。
+  - `SessionDetail`：展示时若 `artifacts/<taskID>/reply.md` 存在且比落库内容更长，优先读产物全文 —— **旧会话无需迁移**，刷新即可恢复完整回复（本次会话 round0 从 2000 字恢复为 5114 字完整 53 行表格）；新会话 `Reply` 本身已全文落库。
+  - `SessionRoundView` 注释更新；新增/更新测试：`TestSessionRound_FullReplyAndContextTruncation`、`TestSessionDetailLegacyReplyFromArtifact`（旧会话回读产物全文，且模型上下文仍截断）。
+
 ## [v1.0.13] - 2026-12-27
 
 ### Fixed
