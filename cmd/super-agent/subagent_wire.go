@@ -31,16 +31,33 @@ type activeMain struct {
 	rootID     string
 	sessionKey string
 	steer      []string
+	closed     bool // endTask 关闭后不再收 steer，push 返回 false 让调用方改走唤醒
 }
 
-func (a *activeMain) push(text string) {
+// push 投递一条 steer；主任务已关闭时返回 false（调用方必须改走唤醒新轮，避免丢消息）。
+func (a *activeMain) push(text string) bool {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return false
+	}
 	a.steer = append(a.steer, text)
-	a.mu.Unlock()
+	return true
 }
 
+// take 取走待投递 steer（运行中步边界用）。
 func (a *activeMain) take() []string {
 	a.mu.Lock()
+	out := a.steer
+	a.steer = nil
+	a.mu.Unlock()
+	return out
+}
+
+// closeAndTake 关闭投递并取走剩余 steer（与 push 互斥，消除「取走之后又塞进来」的竞态）。
+func (a *activeMain) closeAndTake() []string {
+	a.mu.Lock()
+	a.closed = true
 	out := a.steer
 	a.steer = nil
 	a.mu.Unlock()
@@ -135,7 +152,7 @@ func (rt *subRuntime) endTask(taskID string) {
 	if am == nil {
 		return
 	}
-	if left := am.take(); len(left) > 0 {
+	if left := am.closeAndTake(); len(left) > 0 {
 		text := strings.Join(left, "\n\n")
 		if _, err := rt.wakeGroupMain(am.rootID, text, "subagent-settled"); err != nil {
 			log.Printf("subagent: 主任务 %s 收尾遗留 steer 唤醒失败: %v", taskID, err)
@@ -266,10 +283,10 @@ func (rt *subRuntime) parentNotify(parentID, rootID, sessionKey, text string) er
 		am = rt.active[tid]
 	}
 	rt.mu.Unlock()
-	if am != nil {
-		am.push(text)
+	if am != nil && am.push(text) {
 		return nil
 	}
+	// am 为空，或主任务刚好在收尾关闭（push 返回 false）：唤醒同一会话的新轮，消息不丢。
 	if sessionKey == "" {
 		if meta := rt.mgr.Store().GetGroupMeta(rootID); meta != nil {
 			sessionKey = meta.SessionKey

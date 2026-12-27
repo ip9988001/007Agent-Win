@@ -302,6 +302,24 @@ func TestSubagentE2EWithMockLLM(t *testing.T) {
 	_ = led
 }
 
+// TestActiveMainCloseRejectsPush：主任务收尾关闭后 push 必须返回 false（由调用方改走唤醒），
+// 避免「取走遗留 steer 之后又塞进来」导致结算通知丢失。
+func TestActiveMainCloseRejectsPush(t *testing.T) {
+	am := &activeMain{taskID: "t", rootID: "r", sessionKey: "s"}
+	if !am.push("one") {
+		t.Fatal("push before close should succeed")
+	}
+	if left := am.closeAndTake(); len(left) != 1 || left[0] != "one" {
+		t.Fatalf("closeAndTake = %v", left)
+	}
+	if am.push("late") {
+		t.Fatal("push after close must return false (caller wakes instead)")
+	}
+	if left := am.take(); len(left) != 0 {
+		t.Fatalf("late message must not be queued: %v", left)
+	}
+}
+
 func eventuallyT(t *testing.T, what string, timeout time.Duration, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
