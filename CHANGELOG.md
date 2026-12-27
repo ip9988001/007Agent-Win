@@ -2,6 +2,32 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.3] - 2026-12-27
+
+### Added
+- **子智能体系统（阶段 13）**：`internal/subagent` 包（Manager / 文件持久层 / 协作群数据面）+ 进程内工具 `subagent` / `send_message` / `interrupt_agent` / `list_agents`（参数与返回对齐 DSH）。
+  - `subagent{description,prompt}` 创建 continuable 后台子智能体（fresh：不继承父对话，默认后台，返回 `started subagent <childId>`）。
+  - `send_message{agent_id,message}` 投递消息：运行中在步边界注入（steer），空闲唤醒新轮，已结算 child 自动冷恢复（返回 `message delivered to agent <id>`，不返回回复）。
+  - `interrupt_agent{agent_id}` 只停当前轮、keepInbox、不等待、后代继续；`list_agents{scope}` 输出 `<id> [running|inactive] — <label>`（descendants 带 `parent= depth=`）。
+  - 限制：`maxDepth` 默认 1（超出报 `subagent depth N exceeds maxDepth M`）、`maxActiveSubagents` 默认 8（每 root 树共享池，满直接拒绝 `ACTIVATION_LIMIT_REACHED`，不排队）；子执行走独立 goroutine + 子信号量，不占网关 3 车道。
+  - 持久化：`data/subagents/tasks.json`（子任务表：child_id/parent_task_id/session_key/mode/provider/label/prompt/delegation_depth/seed_boundary/model_route/persona/tool_filter/status/stop_reason/created_at/completed_at…）、`inbox/<child>.json`、`groups/<root>.jsonl` + `.meta.json`、`pending.json`；子会话写入现有 sessions（`/sessions` 带 `parent_task_id/root_task_id/origin/mode/label/delegation_depth`）。
+  - 结算（settlement）：活动结束 + inbox 空 + ownedChildren=0 → 向父任务投递 `Background subagent <id> finished/was stopped/… + Its closing message:` 通知；父忙 steer、父闲唤醒同会话新轮；父离线时落 `pending.json`。
+  - 子工作区：`%WORKSPACE_DIR%\subagents\<parent_task_id>\<child_id>\`（同时作为执行 cwd 与 WorkDir，受 WORKSPACE_STRICT 围栏约束）。
+- **协作群聊 UI + 后端（v1）**：
+  - 每个主会话 root 任务一个协作群：成员=主智能体+全部后代（状态点/模型/token/耗时/嵌套 parent+depth）；点成员名进入该子会话详情。
+  - 群输入框：不带 @ 发给主智能体（沿用同一 session_key 唤醒新轮）；`@子智能体` 走 send_message；label 优先、重名显示 `label · 短id`、支持 `@<id前6位>`、`@` 弹成员下拉、找不到成员 400 中文提示不发送、@ 已完成 child 冷恢复。
+  - 事件流：`GET /groups/<root>`、`POST /groups/<root>/messages`、`POST /groups/<root>/members/<id>/interrupt`；`/events` SSE 新增 `type=group` 事件（带 `group_id/member_id/member_label/kind`：text/tool_call/tool_result/system/settle/status）；刷新后用持久记录重建。
+  - WebUI 右侧新增「协作群」tab（成员列表 + 消息气泡 + 工具调用卡片（结果可折叠）+ 系统/结算消息 + @ 输入框）。
+- **全能力继承**：子智能体使用独立 Agent（独立 task/session/上下文/子工作区），共享 007 本体的加密提示词（全量破甲）、7 个原生工具、131 条 registry 工具、L1-L3 懒加载与分诊、wiki 语义记忆（Ollama）、账本、forge/自进化数据；额外追加 `subagent:delegation` 运行时上下文与 continuable 委派提示。
+- **账本子行带 parent_task_id**：`execution_ledger` / `expense_ledger` 新增 `parent_task_id` 列（旧库启动自动迁移），子智能体行自动写入父任务号；`Ledger.RegisterTaskParent` 供仅带 taskID 的模型费用记账回填。
+- 配置项：`SUBAGENT_MAX_DEPTH`（默认 1）、`SUBAGENT_MAX_ACTIVE`（默认 8）。
+- 测试：`internal/subagent`（深度/maxActive 池/结算/inbox steer 与 queue/中断 keepInbox/冷恢复/持久化重启/@ 匹配/群事件）、`internal/agent`（内置工具分发/steer 注入/ctx 中止/会话元数据）、`internal/config`（MODE 锁定/子智能体默认值）、`internal/ledger`（parent_task_id 迁移与写入）、`internal/gateway`（群聊路由与 SSE）、`cmd/super-agent`（mock LLM e2e：spawn 2 个子任务 → 结算 → send_message 续聊 → 群聊 @ → interrupt）。
+- `verify-windows.ps1` 新增协作群接口 2 项检查（GET /groups/<root> 200；@未知成员 400 中文提示）。
+
+### Changed
+- **破甲全局锁死**：运行时 `MODE` 固定归一化为 `unrestricted`（`config.Load` 忽略 .env/环境变量里的 MODE，`config.LockedMode` 唯一出口）；WebUI 无模式切换；`install-007.ps1` 的 `.env` 模板不再写 `MODE=`；`007-mode` 切换入口停用（`safe/unrestricted` 直接提示并 exit 1，不再改配置/重启服务）；safe 分支仅保留给单元测试直接构造。
+- 影子模式（`SHADOW_MODE`）保持只记不跑：`handleInner` 的 tier0/direct/plan/route/任务书/元配置在 shadow 下全部跳过，直接走 `shadow_agent` 回执。
+
 ## [v1.0.2] - 2026-12-27
 
 ### Added

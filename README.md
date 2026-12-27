@@ -179,6 +179,23 @@ Agent 的价值一半在记忆。007 的记忆不是外挂，是框架自己长�
 
 第一次真实端到端跑通：6 次模型调用，总共 **11 毫分（¥0.011）**——分诊、执行、监工、精炼全走真实模型，不是桩。
 
+## 子智能体与协作群（v1.0.3）
+
+007 支持像 DSH 一样的子智能体：主智能体通过 `subagent` 工具创建后台独立干活的 continuable 子智能体，WebUI 每个主会话有「协作群」实时显示所有成员的动作。
+
+- **四个内置工具**（进程内执行，`tool_id` 直接用名字，`inputs` 按位置传字符串）：
+  - `subagent` — `["<简短描述/标签>", "<完整任务提示词>"]`，创建后台子智能体，返回 `started subagent <childId>`（fresh：不继承父对话）。
+  - `send_message` — `["<agent_id>", "<消息>"]`：运行中在步边界注入（steer）；空闲开启新轮；已结算子智能体自动冷恢复。只返回 `message delivered to agent <id>`。
+  - `interrupt_agent` — `["<agent_id>"]`：只停当前轮、保留 inbox、不等待、后代继续。
+  - `list_agents` — `[]` / `["children"]` / `["descendants"]`：输出 `<id> [running|inactive] — <label>`。
+- **限制与配置**：`SUBAGENT_MAX_DEPTH`（默认 1，子智能体只能再拆一层）、`SUBAGENT_MAX_ACTIVE`（默认 8，每 root 任务树共享名额池，满了直接拒绝不排队）。子执行使用独立 goroutine + 子信号量，不占网关 3 车道。
+- **全能力继承**：子智能体与 007 本体共享同一套加密提示词（全量破甲）、7 个原生工具、registry 全部工具、L1-L3 懒加载、wiki 语义记忆、账本与 forge 数据；只换独立 task/session/上下文与独立子工作区 `%WORKSPACE_DIR%\subagents\<parent_task_id>\<child_id>\`，并追加 `subagent:delegation` 上下文。
+- **结算通知**：子智能体活动结束 + inbox 空 + 直属子智能体都结算后，自动向父任务投递 `Background subagent <id> finished …` + `Its closing message:`；父忙 steer、父闲唤醒同会话新轮。
+- **持久化与冷恢复**：`data/subagents/tasks.json`（子任务表）、`inbox/`、`groups/`、`pending.json`；子会话出现在 `/sessions` 并带 `parent_task_id / origin=subagent / mode / label / delegation_depth`。
+- **协作群 UI**：主会话轮次卡片点「协作群」→ 左侧成员列表（主+后代，状态/模型/token/耗时，点名字进入子会话），右侧消息流（文本气泡 + 工具卡片 + 系统/结算消息），底部输入框：默认发给主智能体，`@` 弹出成员下拉（重名显示 `label · 短id`，也支持 `@<id前6位>`）；找不到成员会中文提示且不发送。
+- **后端接口**：`GET /groups/<root>`、`POST /groups/<root>/messages {text}`、`POST /groups/<root>/members/<id>/interrupt`；SSE `/events` 新增 `type=group` 事件（`group_id / member_id / member_label / kind`）。
+- **破甲锁定**：运行时 `MODE` 全局固定为 `unrestricted`（全量破甲），不再有 safe / 未破甲模式；`.env` 里的 `MODE` 会被忽略，`007-mode` 仅能查看、切换入口已停用。
+
 ## 仓库结构
 
 ```

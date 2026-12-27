@@ -545,3 +545,39 @@ Remove-Item Env:GOOS,Env:GOARCH
 | tag | 6 个轻量 tag 均指向 `82529ae4f53ecf3a087fb50a32b11888f08aa6f9`（main）。 |
 | git | `git status -sb` 干净；`main` == `origin/main`；未改写已推送历史；`U:` 源目录只读未动；`X:` 生产服务/数据未动；未重启机器。 |
 
+## 阶段 13：子智能体系统 + 协作群聊 + 全能力继承（v1.0.3，2026-12-27）
+
+目标：给 007 加子智能体（后台独立干活、可续聊/打断/列出/结算通知/冷恢复）与 WebUI 协作群聊，子智能体完全继承 007 本体能力；破甲全局锁死全量。
+
+### 13.1 改动文件
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/subagent/types.go`、`store.go`、`manager.go`、`tools.go`（新） | 子智能体核心包：Manager（StartSpawn / SendMessage / Interrupt / ListChildren / ListDescendants / ColdResume / 结算 / Drain）、activation 注册表、每 root 名额池（默认 8，满拒绝 `ACTIVATION_LIMIT_REACHED`）、maxDepth 默认 1、独立子信号量；文件持久层 `data/subagents/`（tasks.json、inbox/、groups/、pending.json）；群聊成员/事件/`@` 解析；四工具（subagent / send_message / interrupt_agent / list_agents）参数与返回对齐 DSH。 |
+| `internal/agent/agent.go` | 新增子智能体扩展字段（ParentTaskID / WorkDirOverride / ExecDir / ExtraPrompt / ToolDocs / DelegationHint / IsBuiltinTool / ToolHandler / TakeSteer / OnToolEvent）；内置工具进程内分发（不走 registry/外部进程）；步边界 steer 注入；ctx 取消 → status=aborted；executor 请求带 Dir + ParentTaskID；WorkDir 支持子工作区覆盖。 |
+| `internal/agent/session.go`、`session_view.go` | SessionState/SessionBrief 新增子会话元数据（parent_task_id / root_task_id / origin / mode / label / delegation_depth）+ `SetSessionMeta`；子会话出现在 `/sessions`。 |
+| `internal/prompt/prompt.go` | 新增 `ContinuableDelegationHint`、`SubagentDelegationContext`（subagent:delegation 运行时上下文，含父子关系/深度上限）。 |
+| `internal/config/config.go` | `LockedMode = "unrestricted"` + `NormalizeMode`：Load 忽略 .env/环境变量 MODE，运行时恒为 unrestricted；新增 `SubagentMaxDepth`（默认 1）/`SubagentMaxActive`（默认 8）及 `SUBAGENT_MAX_DEPTH` / `SUBAGENT_MAX_ACTIVE` 覆盖。 |
+| `cmd/007-mode/main.go` | 切换入口停用：只保留 `status`（显示已锁定），`safe/unrestricted` 提示并 exit 1，不改配置不重启服务。 |
+| `internal/ledger/schema.sql`、`ledger.go` | `execution_ledger` / `expense_ledger` 新增 `parent_task_id` 列（老库启动自动迁移）；`RegisterTaskParent` / `TaskParent`，费用与执行行自动带父任务号。 |
+| `internal/executor/executor.go` | RunRequest/Result 新增 ParentTaskID（记账透传）。 |
+| `internal/gateway/gateway.go` | Envelope 新增 `group_id`；新增 `Submit`（内部入队）、`SubagentView` 接口与路由：`GET /groups/<root>`、`POST /groups/<root>/messages`、`POST /groups/<root>/members/<id>/interrupt`；`PublishGroupEvent`（SSE `type=group`，带 `group_id/member_id/member_label/kind`）。 |
+| `internal/gateway/ui.html` | 右侧新增「协作群」tab：成员列表（状态点/模型/token/耗时，点名字进入子会话、Stop 打断）、消息流（文本气泡/工具卡片/系统/结算）、底部输入框 + `@` 成员下拉（重名显示 `label · 短id`）；SSE group 事件实时刷新；侧栏子智能体会话标识。 |
+| `cmd/super-agent/subagent_wire.go`（新）、`main.go`、`metaconfig.go` | subRuntime：Runner（为子智能体创建独立 Agent：继承全部工具/提示词/记忆/账本 + 独立子工作区 `%WORKSPACE_DIR%\subagents\<parent>\<child>\`）、主任务 steer/唤醒通道（`gw.Submit` 同一会话新轮）、群聊视图实现、Prepare（账本 parent + 会话元数据）；handle 登记/注销主任务；主任务回复气泡；影子模式跳过 tier0/direct/plan/route/任务书/元配置。 |
+| `install/install-007.ps1` | `.env` 模板移除 `MODE=` 行，注明已全局锁定。 |
+| `verify-windows.ps1` | 隔离 .env 移除 MODE=safe；新增协作群 2 项检查；保持 UTF-8 BOM + PS5.1 AST 0 错。 |
+| 测试（新） | `internal/subagent/manager_test.go`、`internal/config/config_test.go`（追加）、`internal/ledger/parent_task_test.go`、`internal/gateway/groups_route_test.go`、`internal/agent/subagent_hooks_test.go`、`internal/prompt/armor_lock_test.go`、`cmd/super-agent/subagent_e2e_test.go`。 |
+
+### 13.2 验收结果（本地）
+
+- `go build ./...`（windows/amd64）、`GOOS=linux GOARCH=amd64 go build ./...`、`go vet ./...`：全过。
+- `go test ./... -count=1`：全部包 ok（含新包 `internal/subagent` 与 mock LLM e2e：主 spawn 2 个后台子任务 → 都跑完 → 父收到结算通知；list_agents；send_message 冷恢复续聊；群聊发言/@；interrupt → aborted）。
+- `verify-windows.ps1 -RepoDir X:\000777\win-007 -InstallDir X:\000777\sa007 -ToolsDir X:\000777\tools -DataDir X:\000777\sa007-data -EnvFile X:\000777\super-agent.env`：`[VERIFY RESULT] PASS`（新增 2 项群聊检查全 PASS）。
+- `internal/prompt` 的破甲静态测试（redline/refusal/armor lock）全过；`tests/breakarmor/run.py` 为 Linux 线上路径（`/root/super-agent-007`）脚本，本机未连线上实例跑全量，改用 Go 单测覆盖（`go test ./internal/prompt ./internal/agent -count=1`）。
+- 未动 `X:` 生产服务/数据；未重启机器；未打印/写入任何密钥。
+
+### 13.3 遗留
+
+- 阶段 2 项：fork（继承父已完成轮次）、one-shot 前台/后台 job、模型选择白名单、父子 token 汇总、更深递归、超时/预算；WebUI 协作群暂为 300 条事件窗口（持久 JSONL 可扩展全量读取）。
+- 推送 main / tag `v1.0.3` / GitHub Actions Release 需要用户提供 PAT（`$env:GH_TOKEN` 仅进程内）；完成后补记录 run 链接与 Release URL。
+

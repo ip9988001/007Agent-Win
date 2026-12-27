@@ -174,3 +174,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps
 - Ollama：SYSTEM 任务 `sa007-ollama` Running，`127.0.0.1:11434`，`qwen3-embedding:0.6b`。
 - 计划任务：`sa007-backup/refine/selfevolve/registry-sync/heartbeat/watchdog/ollama` 全部存在。
 - 工作区：`git status` 干净（docs 提交后）；分支 `feat/windows-native`，未 push；运行数据 `X:\000777\sa007-data` registry/index 131:131 与 `install/seed-data` 同步。
+
+## 7. 阶段 13（v1.0.3）变更提示
+
+- **破甲锁定**：运行时 `MODE` 固定 `unrestricted`（`.env`/环境变量里的 `MODE` 一律忽略）；`007-mode` 只能 `status`，`safe/unrestricted` 切换入口已停用并 exit 1；旧 `.env` 里的 `MODE=safe` 不会降级运行。
+- **子智能体数据目录**：`X:\000777\sa007-data\subagents\`（`tasks.json`、`inbox/`、`groups/`、`pending.json`）；子会话出现在 `/sessions`（`origin=subagent`，带 `parent_task_id/root_task_id/mode/label/delegation_depth`）。
+- **子工作区**：`%WORKSPACE_DIR%\subagents\<parent_task_id>\<child_id>\`（本机 `WORKSPACE_DIR=X:\000777\workspace`），受既有 `WORKSPACE_STRICT` 围栏约束；与主工作区共享只读 wiki/registry。
+- **配置项**：`SUBAGENT_MAX_DEPTH`（默认 1）、`SUBAGENT_MAX_ACTIVE`（默认 8）；`install-007.ps1` 生成的 `.env` 模板不再写 `MODE=`。
+- **验收**：`verify-windows.ps1` 新增协作群接口检查；`go test ./... -count=1` 全绿；生产服务/数据在发版验收前未动。
