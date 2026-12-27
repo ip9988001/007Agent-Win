@@ -690,5 +690,12 @@ Remove-Item Env:GOOS,Env:GOARCH
 - 首次实测发现并修复：Python 官方安装器在已装同版本机器上 `WixBundleInstalled=1` 直接 no-op → 改用官方 embeddable zip；Node 在 staging 运行 `node.exe --version` 后 rename 遇 `Access is denied` → 改为先落盘再验活 + rename 重试。
 
 ### 17.3 发布与生产升级
-- 待打 tag `v1.0.7` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `5e5908b` fix(env) / `0e40a1c` feat(env) / `2090c74` docs / `8624f0f` test(env 平台可移植 + Windows 默认 PATH 拼接) |
+| main CI | `8624f0f` run `52067851145` success |
+| tag CI | `v1.0.7`（`8624f0f`）run `52067878934` success（首版 tag `2090c74` 因新测试在 CI 预装 node/python 环境冲突失败，已修测试并把 tag 移到 `8624f0f` 重建 Release） |
+| Release | run `52067878966` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.7 （非 draft / 非 prerelease，`releases/latest` → v1.0.7；`007Agent-Win-Setup.exe` 61,646,807 B；`007Agent-Win-win64.zip` 61,349,499 B） |
+| 生产升级（2026-12-27 14:21） | `install\upgrade-rollback.ps1 -ServiceName super-agent -InstallDir X:\000777\sa007 -NewExe <v1.0.7 官方 exe> ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-142118`；新 exe 14,092,800 B / sha256 `D3C2A6AB5ECD57EB3E0B00F217CD37C64F79041EDA03C7ABBE2D81FC12FAC672`；服务 RUNNING；`GET /` 200（104,041 B，含 `btnDoctor` / `doctorPanel` / `/env/doctor`）、`GET /env/doctor` 200：`ok=true`，`正常 7 · 已修复 0 · 缺失 0 · 错误 0`，其中 `PATH 存在（键名 Path，27 个目录）`、`exec-probe ok`、`native-probe ok`、Git Bash / Python / Node 全部 `ok`；`GET /sessions` 200；启动日志 `executor ready (toolenv root=X:\000777\sa007-data\tools)`、`env doctor: 正常 7 · 已修复 0 · 缺失 0 · 错误 0 (ok=true)`；升级临时目录已删。 |
 
