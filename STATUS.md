@@ -594,3 +594,22 @@ Remove-Item Env:GOOS,Env:GOARCH
 | 备注 | v1.0.3 tag 指向 `74a8888`（含全部代码与测试）；后续文档提交仅在 main 上。 |
 | 生产服务升级（2026-12-27 10:57） | `install\upgrade-rollback.ps1 -ServiceName super-agent -InstallDir X:\000777\sa007 -NewExe <v1.0.3 官方 exe> -DataDir X:\000777\sa007-data -EnvFile X:\000777\super-agent.env -HealthUrl http://127.0.0.1:6262` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-105738`（旧 exe sha256 `4CC76F47…` + data 关键文件备份）；新 exe 13,883,392 B / sha256 `9082BFA0E46937AF9E1787571140F26C7D1C3B3B6731A42CB1B7781D617B90AD`；服务 RUNNING、6262 监听；`GET /sessions` 200、`GET /` 200（89,146 B，含「协作群」tab）、`GET /groups/probe-status` 200（临时 meta 已清理）、`GET /tools` 200；日志 `subagent ready: maxDepth=1 maxActive=8 store=X:\000777\sa007-data\subagents`、`watchdog check: 105 checked, 105 ok, 0 broken, 26 skipped`、`registry probe: 71 checked, 71 ok, 0 failed`；升级临时目录已删。 |
 
+## 阶段 14：左侧会话列表按工作区分组 + AGENT-协作区常驻置底（v1.0.4，2026-12-27）
+
+目标：WebUI 左侧会话列表对齐 DSH 的工作区视图——按不同工作目录分组、可折叠；「AGENT-协作区」独立分组常驻并固定置底。
+
+### 14.1 改动
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/agent/session.go`、`session_view.go` | `SessionState` / `SessionMeta` / `SessionBrief` 新增 `Workspace`；新增 `SetSessionWorkspace(key, workspace)`（幂等、持久化）；`SessionStore.DefaultWorkspace` 为旧会话兜底；`SessionDetail` brief 同样带 `workspace`。 |
+| `cmd/super-agent/main.go`、`subagent_wire.go` | 启动时把 `WORKSPACE_DIR` 注入 `Sessions.DefaultWorkspace`；任务开始（`beginTask`）把当前工作目录写入该会话；子会话 `Prepare` 写入 `Workspace`。 |
+| `internal/gateway/ui.html` | 左侧改为工作区分组：`.ws-scroll`（按 `workspace` 分组，目录名 + 数量 + 📁，可折叠、localStorage 记忆折叠状态）+ `.ws-agent-dock` 固定底部「AGENT-协作区」（🤖，全部 `origin=subagent` 子会话归入，空时仍常驻显示占位）；搜索匹配工作区/标题/标签；侧栏标题改为「工作区 · N 会话」。 |
+| 测试（新） | `internal/agent/session_workspace_test.go`、`internal/gateway/ui_group_test.go`。 |
+
+### 14.2 验收（本地）
+- `go build ./...`、`go vet ./...`、`go test ./internal/agent ./internal/gateway ./cmd/super-agent ./internal/subagent -count=1`：全过；WebUI 内嵌 JS 通过 `node --check`。
+
+### 14.3 发布与生产升级
+- 待打 tag `v1.0.4` / Release / 生产升级（记录随后补）。
+

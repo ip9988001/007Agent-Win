@@ -125,6 +125,12 @@ func (rt *subRuntime) beginTask(env gateway.Envelope) {
 	rt.active[env.TaskID] = am
 	rt.groupActive[rootID] = env.TaskID
 	rt.mu.Unlock()
+	// 会话所属工作目录：WebUI 左侧按工作区分组（同一会话多轮/群聊唤醒都写同一值）。
+	if rt.d != nil && rt.d.ag != nil && rt.d.ag.Sessions != nil && env.SessionKey != "" {
+		if err := rt.d.ag.Sessions.SetSessionWorkspace(env.SessionKey, rt.wsRoot); err != nil {
+			log.Printf("session workspace task=%s: %v", env.TaskID, err)
+		}
+	}
 	rt.mgr.EnsureGroup(rootID, env.SessionKey, "")
 	rt.mgr.RegisterTask(env.TaskID, subagent.ParentCtx{
 		TaskID: env.TaskID, LogicalID: rootID, RootTaskID: rootID,
@@ -208,7 +214,7 @@ func (rt *subRuntime) prepareChild(rec subagent.TaskRecord) {
 		if err := rt.d.ag.Sessions.SetSessionMeta(rec.SessionKey, agent.SessionMeta{
 			ParentTaskID: rec.ParentTaskID, RootTaskID: rec.RootTaskID,
 			Origin: "subagent", Mode: rec.Mode, Label: rec.Label,
-			DelegationDepth: rec.DelegationDepth,
+			DelegationDepth: rec.DelegationDepth, Workspace: rec.WorkspaceRoot,
 		}); err != nil {
 			log.Printf("subagent %s: 子会话元数据写入失败: %v", rec.ChildID, err)
 		}

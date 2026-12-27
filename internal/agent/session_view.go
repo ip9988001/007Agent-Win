@@ -22,6 +22,8 @@ type SessionBrief struct {
 	CumTokens int64     `json:"cum_tokens"`
 	Status    string    `json:"status"`
 	LastTask  string    `json:"last_task"`
+	// Workspace 是会话所属工作目录（WebUI 左侧按工作区分组；旧会话空=默认工作区）。
+	Workspace string `json:"workspace,omitempty"`
 	// 子智能体会话元数据（主会话为空）：子会话出现在 /sessions 并带
 	// parent / origin / mode / label / delegation_depth。
 	ParentTaskID    string `json:"parent_task_id,omitempty"`
@@ -30,6 +32,21 @@ type SessionBrief struct {
 	Mode            string `json:"mode,omitempty"`
 	Label           string `json:"label,omitempty"`
 	DelegationDepth int    `json:"delegation_depth,omitempty"`
+}
+
+// workspaceOf 决定会话展示的工作目录：优先会话自己的 workspace；
+// 子智能体会话没有 workspace 时留空（UI 归入 AGENT-协作区）；其余回落到默认工作区。
+func (s *SessionStore) workspaceOf(st *SessionState) string {
+	if st == nil {
+		return ""
+	}
+	if st.Workspace != "" {
+		return st.Workspace
+	}
+	if st.Origin == "subagent" {
+		return ""
+	}
+	return s.DefaultWorkspace
 }
 
 // SessionRoundView 是会话详情里的一轮（展示用，原文已按 2000 字截断）。
@@ -100,6 +117,7 @@ func (s *SessionStore) ListSessions() any {
 		briefs = append(briefs, SessionBrief{
 			Key: k, SessionID: st.SessionID, Title: st.Title,
 			Turns: st.Turns, LastAt: st.LastAt, CumTokens: st.CumTokens,
+			Workspace:    s.workspaceOf(st),
 			ParentTaskID: st.ParentTaskID, RootTaskID: st.RootTaskID,
 			Origin: st.Origin, Mode: st.SubagentMode, Label: st.Label,
 			DelegationDepth: st.DelegationDepth,
@@ -154,6 +172,7 @@ func (s *SessionStore) SessionDetail(key string, n int) any {
 	brief := SessionBrief{
 		Key: key, SessionID: st.SessionID, Title: st.Title,
 		Turns: st.Turns, LastAt: st.LastAt, CumTokens: st.CumTokens,
+		Workspace:    s.workspaceOf(st),
 		ParentTaskID: st.ParentTaskID, RootTaskID: st.RootTaskID,
 		Origin: st.Origin, Mode: st.SubagentMode, Label: st.Label,
 		DelegationDepth: st.DelegationDepth,

@@ -714,6 +714,12 @@ func runDaemon(ctx context.Context, shadowFlag bool, dataDirFlag, listenFlag str
 		// 跨任务会话（B2：会话归 daemon 管）：state 表 + 历史文件落 data 根。
 		// state 文件不存在或损坏都当空表跑（SessionStore 内部已告警），绝不因此起不来。
 		d.ag.Sessions = agent.NewSessionStore(dataDir)
+		// 会话默认工作目录（旧会话没有 workspace 字段时按它分组展示）。
+		wsDefault := cfg.ResolveWorkspaceDir()
+		if wsDefault == "" {
+			wsDefault = filepath.Join(dataDir, "workspace")
+		}
+		d.ag.Sessions.DefaultWorkspace = wsDefault
 		log.Printf("agent sessions: state=%s", filepath.Join(dataDir, agent.SessionStateFile))
 		log.Printf("agent ready: worker=%s shadow=%v", cfg.WorkerModel, shadow)
 	}

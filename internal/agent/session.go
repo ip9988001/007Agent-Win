@@ -62,6 +62,9 @@ type SessionState struct {
 	LastAt       time.Time     `json:"last_at"`
 	PrevSessions []SessionPrev `json:"prev_sessions"`
 	Rollovers    int           `json:"rollovers"`
+	// Workspace 是该会话所属的工作目录（阶段 14）：WebUI 左侧按工作区分组展示；
+	// 旧会话为空时用 SessionStore.DefaultWorkspace 兜底。
+	Workspace string `json:"workspace,omitempty"`
 	// —— 子智能体会话元数据（阶段 13；主会话为空）——
 	ParentTaskID    string `json:"parent_task_id,omitempty"`
 	RootTaskID      string `json:"root_task_id,omitempty"`
@@ -79,6 +82,32 @@ type SessionMeta struct {
 	Mode            string
 	Label           string
 	DelegationDepth int
+	Workspace       string
+}
+
+// SetSessionWorkspace 记录一条会话所属的工作目录（同一工作区多次任务只写一次）。
+// 用于 WebUI 左侧按工作区分组；空 key/空 workspace 直接返回 nil。
+func (s *SessionStore) SetSessionWorkspace(key, workspace string) error {
+	key = strings.TrimSpace(key)
+	workspace = strings.TrimSpace(workspace)
+	if key == "" || workspace == "" {
+		return nil
+	}
+	if err := s.backupStateFile(); err != nil {
+		log.Printf("session: state 备份失败（继续写工作区）: %v", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.state[key]
+	if !ok || st == nil {
+		st = &SessionState{SessionID: NewSessionID(), LastAt: time.Now().UTC()}
+		s.state[key] = st
+	}
+	if st.Workspace == workspace {
+		return nil
+	}
+	st.Workspace = workspace
+	return s.saveLocked()
 }
 
 // SetSessionMeta 写入/更新一条会话的元数据（不存在则自动建一条 state）。
@@ -104,6 +133,9 @@ func (s *SessionStore) SetSessionMeta(key string, meta SessionMeta) error {
 	st.SubagentMode = meta.Mode
 	st.Label = meta.Label
 	st.DelegationDepth = meta.DelegationDepth
+	if strings.TrimSpace(meta.Workspace) != "" {
+		st.Workspace = strings.TrimSpace(meta.Workspace)
+	}
 	return s.saveLocked()
 }
 
@@ -153,6 +185,9 @@ type SessionStore struct {
 	keyLocks map[string]*sync.Mutex
 	// Ledger 可选：注入后 SessionDetail 会给每轮补上模型费用（厘）。
 	Ledger *ledger.Ledger
+	// DefaultWorkspace 是旧会话（state 里没有 workspace 字段）的兜底工作目录；
+	// 由 main 启动时从 WORKSPACE_DIR 注入。只影响展示分组，不影响执行。
+	DefaultWorkspace string
 }
 
 // NewSessionStore 建一个会话存取：启动时读盘。

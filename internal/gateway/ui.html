@@ -42,7 +42,27 @@
   .side-search{padding:6px 10px;border-bottom:1px solid var(--border-soft)}
   .side-search input{width:100%;padding:6px 9px;border:1px solid var(--border-soft);border-radius:8px;font:13px inherit;background:var(--bg-card);color:var(--text-deep);outline:none}
   .side-search input:focus{border-color:var(--accent)}
-  .side-body{overflow:auto;flex:1;padding-bottom:8px}
+  .side-body{display:flex;flex-direction:column;overflow:hidden;flex:1;min-height:0;padding-bottom:0}
+  .ws-scroll{flex:1;overflow:auto;min-height:0;padding-bottom:8px}
+  .ws-agent-dock{flex:0 0 auto;border-top:1px solid var(--border-soft);background:var(--bg-surface);
+    max-height:45%;overflow:auto}
+  .ws-group{margin:2px 0 2px}
+  .ws-head{display:flex;align-items:center;gap:6px;padding:7px 10px 5px;cursor:pointer;user-select:none;
+    font-size:12.5px;color:var(--text-soft);font-weight:600}
+  .ws-head:hover{color:var(--accent-deep)}
+  .ws-chev{width:10px;font-size:10px;color:var(--text-muted);display:inline-block;transition:transform .12s;flex:0 0 auto}
+  .ws-group.collapsed .ws-chev{transform:rotate(-90deg)}
+  .ws-ico{font-size:13px;flex:0 0 auto}
+  .ws-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ws-count{font-size:10.5px;color:var(--text-muted);font-weight:500;background:var(--bg-card);
+    border:1px solid var(--border-soft);border-radius:999px;padding:0 6px;flex:0 0 auto}
+  .ws-items{padding-left:4px}
+  .ws-group.collapsed .ws-items{display:none}
+  .ws-empty{font-size:11.5px;color:var(--text-muted);padding:4px 12px 6px 28px}
+  .ws-agent-dock .ws-head{color:var(--accent-deep);padding-top:9px}
+  .ws-agent-dock .ws-ico{color:var(--accent-strong)}
+  .ws-agent-dock .ws-empty{color:var(--text-muted)}
+  .sess .meta .tag{font-size:10.5px;color:var(--text-muted)}
   .group-h{font-size:12px;color:var(--text-muted);padding:9px 12px 4px;display:flex;align-items:center;gap:6px}
   .group-h i{width:6px;height:6px;border-radius:50%;background:var(--accent-soft);display:inline-block}
   .sess{padding:8px 12px;border-bottom:1px solid var(--border-soft);cursor:pointer}
@@ -438,13 +458,13 @@
 <main>
   <aside id="sidebar">
     <div class="side-head">
-      <span id="sessCount">会话</span>
+      <span id="sessCount">工作区</span>
       <div class="acts">
         <button id="btnNew" title="新会话">＋</button>
         <button id="btnCollapse" title="折叠">«</button>
       </div>
     </div>
-    <div class="side-search"><input id="search" placeholder="搜索会话…" autocomplete="off"></div>
+    <div class="side-search"><input id="search" placeholder="搜索会话 / 工作区…" autocomplete="off"></div>
     <div class="side-body" id="sessions"></div>
     <div class="side-foot"><button id="btnSettings" title="设置与清单">⚙ <span>设置与清单</span></button></div>
     <div class="side-resize" id="resize"></div>
@@ -711,23 +731,76 @@ async function loadSessions(){
   }catch(e){ $("stMsg").innerHTML='<span class="err">会话列表加载失败</span>'; }
 }
 
+// —— 会话列表（按工作区分组；AGENT-协作区 常驻置底）——
+let sessCollapsed = {};
+try { sessCollapsed = JSON.parse(localStorage.getItem("sessGroupCollapsed") || "{}") || {}; } catch(e) { sessCollapsed = {}; }
+const AGENT_GROUP_KEY = "__agent_group__";
+function saveSessCollapsed(){ try { localStorage.setItem("sessGroupCollapsed", JSON.stringify(sessCollapsed)); } catch(e){} }
+function wsLabel(path){
+  if(!path) return "默认工作区";
+  const p = String(path).replace(/[\\/]+$/,"");
+  const parts = p.split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length-1] : p;
+}
+function sessionItemHtml(s){
+  const isSub = s.origin === "subagent";
+  return `<div class="sess ${s.key===S.current?"active":""}" data-key="${esc(s.key)}">
+      <div class="t"><span class="title">${esc(s.title||s.key)}</span>
+        <span class="dot ${dot(s.status)}" title="${esc(s.status)}"></span>
+        <button class="sess-gear" data-key="${esc(s.key)}" title="会话操作">⚙</button></div>
+      <div class="meta"><span>${s.turns} 轮</span><span>${(s.cum_tokens/1000).toFixed(1)}k tok</span>${isSub?`<span class="tag">${esc(s.label||"子智能体")}</span>`:`<span class="tag">${esc(channelOf(s.key))}</span>`}</div>
+    </div>`;
+}
+function wsGroupHtml(key, label, title, icon, items, opts){
+  opts = opts || {};
+  const collapsed = !!sessCollapsed[key];
+  const body = items.length ? items.map(sessionItemHtml).join("") : `<div class="ws-empty">${esc(opts.empty||"暂无会话")}</div>`;
+  return `<div class="ws-group ${opts.cls||""} ${collapsed?"collapsed":""}" data-g="${esc(key)}">
+    <div class="ws-head" data-g-toggle="${esc(key)}" title="${esc(title||label)}">
+      <span class="ws-chev">▾</span><span class="ws-ico">${icon}</span>
+      <span class="ws-name">${esc(label)}</span><span class="ws-count">${items.length}</span>
+    </div>
+    <div class="ws-items">${body}</div>
+  </div>`;
+}
 function renderSessions(){
   const q = ($("search")?.value || "").trim().toLowerCase();
-  const list = q ? S.sessions.filter(s=>((s.title||"")+" "+s.key+" "+(s.last_task||"")).toLowerCase().includes(q)) : S.sessions;
-  $("sessCount").textContent = `会话 ${list.length}`;
+  const list = q ? S.sessions.filter(s=>((s.title||"")+" "+s.key+" "+(s.last_task||"")+" "+(s.workspace||"")+" "+(s.label||"")).toLowerCase().includes(q)) : S.sessions;
+  $("sessCount").textContent = `工作区 · ${list.length} 会话`;
   const box = $("sessions");
-  if(!list.length){ box.innerHTML = '<div class="empty" style="margin-top:24px">'+(q?"没有匹配的会话":"还没有会话")+'</div>'; return; }
-  const groups = {};
-  for(const s of list){ (groups[channelOf(s.key)] ||= []).push(s); }
-  box.innerHTML = Object.entries(groups).map(([g,items])=>`
-      <div class="group-h"><i></i>${esc(g)}（${items.length}）</div>
-      ${items.map(s=>`
-        <div class="sess ${s.key===S.current?"active":""}" data-key="${esc(s.key)}">
-          <div class="t"><span class="title">${esc(s.title||s.key)}</span>
-            <span class="dot ${dot(s.status)}" title="${esc(s.status)}"></span>
-            <button class="sess-gear" data-key="${esc(s.key)}" title="会话操作">⚙</button></div>
-          <div class="meta"><span>${s.turns} 轮</span><span>${(s.cum_tokens/1000).toFixed(1)}k tok</span>${s.origin==="subagent"?'<span>子智能体</span>':""}</div>
-        </div>`).join("")}`).join("");
+  // 子智能体会话统一进「AGENT-协作区」；其余按 workspace 分组。
+  const wsMap = new Map();
+  const agentItems = [];
+  for(const s of list){
+    if(s.origin === "subagent"){ agentItems.push(s); continue; }
+    const ws = s.workspace || "";
+    if(!wsMap.has(ws)) wsMap.set(ws, []);
+    wsMap.get(ws).push(s);
+  }
+  const wsGroups = Array.from(wsMap.entries()).sort((a,b)=>{
+    const la = wsLabel(a[0]).toLowerCase(), lb = wsLabel(b[0]).toLowerCase();
+    if(la !== lb) return la < lb ? -1 : 1;
+    return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0);
+  });
+  let scrollHtml = "";
+  if(!wsGroups.length){
+    scrollHtml = q ? '<div class="empty" style="margin-top:18px;padding:0 12px">没有匹配的会话</div>'
+                  : '<div class="empty" style="margin-top:18px;padding:0 12px">还没有工作区会话<br>在下面直接发任务即可创建</div>';
+  } else {
+    scrollHtml = wsGroups.map(([ws, items])=>wsGroupHtml(ws || "__default__", wsLabel(ws), ws || "默认工作区", "📁", items, {empty:"暂无会话"})).join("");
+  }
+  // AGENT-协作区：常驻独立分组，固定置底（不随工作区列表滚走）。
+  const agentHtml = wsGroupHtml(AGENT_GROUP_KEY, "AGENT-协作区", "子智能体 / 协作会话（常驻）", "🤖", agentItems, {empty:"暂无子智能体会话"});
+  box.innerHTML = `<div class="ws-scroll">${scrollHtml}</div><div class="ws-agent-dock">${agentHtml}</div>`;
+  // 分组折叠（本地记忆）
+  box.querySelectorAll("[data-g-toggle]").forEach(h=>{
+    h.onclick = ()=>{
+      const key = h.dataset.gToggle;
+      if(sessCollapsed[key]) delete sessCollapsed[key]; else sessCollapsed[key] = true;
+      saveSessCollapsed();
+      renderSessions();
+    };
+  });
   box.querySelectorAll(".sess").forEach(el=>{
     el.onclick=()=>{ openSession(el.dataset.key); if(isMobile()) document.body.classList.remove("drawer-open"); };
     el.oncontextmenu=(e)=>{ e.preventDefault(); openSessMenuAt(el.dataset.key, e.clientX, e.clientY); };

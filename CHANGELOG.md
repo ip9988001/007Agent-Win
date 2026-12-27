@@ -2,6 +2,13 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.4] - 2026-12-27
+
+### Added
+- **左侧会话列表按工作区分组（对齐 DSH）**：`SessionState`/`SessionBrief` 新增 `workspace` 字段；守护进程在任务开始时把会话所属工作目录写入会话状态（`WORKSPACE_DIR`，旧会话无字段时按 `DefaultWorkspace` 兜底）。WebUI 左侧按工作区目录分组显示（文件夹图标 + 会话数，可折叠，折叠状态记在 localStorage；搜索同时匹配工作区路径）。
+- **「AGENT-协作区」常驻分组**：左侧底部独立 dock 固定显示，不随工作区列表滚动；全部子智能体会话（`origin=subagent`）归入该组（显示 label），空时显示占位提示，始终存在且置底。
+- 测试：`internal/agent/session_workspace_test.go`（workspace 持久化/默认兜底/子会话字段）、`internal/gateway/ui_group_test.go`（分组/常驻置底标记）。
+
 ## [v1.0.3] - 2026-12-27
 
 ### Added

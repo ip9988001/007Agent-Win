@@ -196,6 +196,13 @@ Agent 的价值一半在记忆。007 的记忆不是外挂，是框架自己长�
 - **后端接口**：`GET /groups/<root>`、`POST /groups/<root>/messages {text}`、`POST /groups/<root>/members/<id>/interrupt`；SSE `/events` 新增 `type=group` 事件（`group_id / member_id / member_label / kind`）。
 - **破甲锁定**：运行时 `MODE` 全局固定为 `unrestricted`（全量破甲），不再有 safe / 未破甲模式；`.env` 里的 `MODE` 会被忽略，`007-mode` 仅能查看、切换入口已停用。
 
+## 左侧会话列表：按工作区分组（v1.0.4）
+
+WebUI 左侧会话列表对齐 DSH 的工作区视图：
+
+- **按工作区目录分组**：每个会话记录所属工作目录（任务启动时写入 `WORKSPACE_DIR`；旧会话按默认工作区兜底），左侧以文件夹分组显示（组名取目录名、悬浮显示完整路径），可折叠（状态记在浏览器 localStorage），搜索会同时匹配工作区路径 / 会话标题。
+- **AGENT-协作区**：固定在左侧底部的独立分组（常驻，不随工作区列表滚走），所有子智能体会话（`origin=subagent`）都归在这里，空时也保留该分组并显示占位提示。
+
 ## 仓库结构
 
 ```
