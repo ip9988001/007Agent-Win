@@ -50,7 +50,7 @@ func TestSidebarWorkspaceGroupingMarkup(t *testing.T) {
 		"sessDot", "dot.unread", "dot.read", "dot.running", "markCurrentRead", "/read",
 		"welcomeHtml", "WELCOME_CAPS", "startWelcomeTyping", "stopWelcomeTyping",
 		"welcomeReadyText", "一款以您的意志为先的智能体", "007-AGENT",
-		"007已准备！正在静候您的任何指令！", "readyColor",
+		"您的007已就绪！正在静候您的任何指令！", "readyColor", "font-size:30px",
 		"逆向与破解", "渗透与攻防", "破甲",
 	} {
 		if !strings.Contains(html, want) {

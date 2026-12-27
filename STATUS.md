@@ -744,3 +744,12 @@ Remove-Item Env:GOOS,Env:GOARCH
 | Release | run `52074259347` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.9 （非 draft / 非 prerelease，`releases/latest` → v1.0.9；`007Agent-Win-Setup.exe` 61,665,294 B；`007Agent-Win-win64.zip` 61,369,081 B） |
 | 生产升级（2026-12-27 15:26） | `install\upgrade-rollback.ps1 ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-152607`；新 exe 14,111,232 B / sha256 `689821DBE0757CF91D40CD7D6BD624F4B5A04A677355480812B1833C5B198CC4`；服务 RUNNING；`GET /` 200（111,852 B，含 `sessDot` / `welcomeHtml` / `007已准备` / `dot.running` 标记）；`GET /sessions` 200 且带 `unread`/`running` 字段；`GET /env/doctor` 仍 `ok=true 正常 7 · 已修复 0 · 缺失 0 · 错误 0`；升级临时目录已删。 |
 
+## 阶段 20：欢迎页就绪提示文案与字号调整（v1.0.10，2026-12-27）
+
+- 文案：`007已准备！正在静候您的任何指令！` → `您的007已就绪！正在静候您的任何指令！`。
+- 字号：`.welcome-ready` 桌面 15px → **30px**（`line-height:1.25; min-height:40px`），移动端媒体查询 13px → **26px**；逐字出现/消失与红黄绿循环动画保持。
+- 测试：`internal/gateway/ui_group_test.go` 更新文案与 `font-size:30px` 断言。
+
+### 20.1 发布与生产升级
+- 待打 tag `v1.0.10` / Release / 生产升级（记录随后补）。
+
