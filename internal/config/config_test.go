@@ -79,6 +79,49 @@ func TestShadowMode(t *testing.T) {
 	}
 }
 
+func TestModeLockedUnrestricted(t *testing.T) {
+	// MODE 全局锁死全量破甲：.env 写 safe、环境变量写 safe 都不生效。
+	p := writeEnv(t, "MODE=safe\nWORKER_MODEL=deepseek-flash\n")
+	t.Setenv("SUPER_AGENT_ENV", p)
+	t.Setenv("MODE", "safe")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if LockedMode != "unrestricted" {
+		t.Fatalf("LockedMode = %q, want unrestricted", LockedMode)
+	}
+	if cfg.Mode != LockedMode {
+		t.Fatalf("Mode = %q, want locked unrestricted", cfg.Mode)
+	}
+	if NormalizeMode("safe") != "unrestricted" || NormalizeMode("") != "unrestricted" {
+		t.Fatalf("NormalizeMode must force unrestricted")
+	}
+}
+
+func TestSubagentDefaultsAndOverrides(t *testing.T) {
+	p := writeEnv(t, "WORKER_MODEL=deepseek-flash\n")
+	t.Setenv("SUPER_AGENT_ENV", p)
+	t.Setenv("SUBAGENT_MAX_DEPTH", "")
+	t.Setenv("SUBAGENT_MAX_ACTIVE", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SubagentMaxDepth != 1 || cfg.SubagentMaxActive != 8 {
+		t.Fatalf("subagent defaults = depth %d active %d, want 1/8", cfg.SubagentMaxDepth, cfg.SubagentMaxActive)
+	}
+	t.Setenv("SUBAGENT_MAX_DEPTH", "2")
+	t.Setenv("SUBAGENT_MAX_ACTIVE", "16")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SubagentMaxDepth != 2 || cfg.SubagentMaxActive != 16 {
+		t.Fatalf("env override = depth %d active %d, want 2/16", cfg.SubagentMaxDepth, cfg.SubagentMaxActive)
+	}
+}
+
 func TestForgeDailyBudgetMilli(t *testing.T) {
 	p := writeEnv(t, "FORGE_DAILY_BUDGET_MILLI=3000\n")
 	t.Setenv("SUPER_AGENT_ENV", p)

@@ -726,7 +726,8 @@ WORKSPACE_DIR=$WorkspaceDir
 WORKSPACE_STRICT=1
 # WORKSPACE_ALLOW=D:\my-project;C:\Users\me\work
 LISTEN_ADDR=127.0.0.1:6262
-MODE=unrestricted
+# 运行档位已全局锁定为 unrestricted（全量破甲），不再提供 MODE 开关；
+# 即使旧配置里写了 MODE=safe 也会被忽略并归一化为 unrestricted。
 SHADOW_MODE=0
 MERGE_WINDOW_S=60
 FORCED_WAKE_S=180

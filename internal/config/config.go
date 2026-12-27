@@ -60,8 +60,15 @@ type Config struct {
 	// 2026-11-19 用户授权放开当日上限跑第 23 步验收：测试机 .env 临时
 	// 设 3000（¥3.00），验收完删掉该行并重启，恢复默认 500。
 	ForgeDailyBudgetMilli int64
-	// Mode 是运行档位：unrestricted（默认，全功能）或 safe（普通）。
+	// Mode 是运行档位。运行时全局锁定为 unrestricted（全量破甲）：
+	// Load 会忽略 .env / 进程环境里的 MODE 值并强制归一化为 unrestricted，
+	// 不存在 safe 运行态；prompt/agent 里的 safe 分支仅供单元测试直接构造使用。
 	Mode string
+	// SubagentMaxDepth 是子智能体最大嵌套深度（默认 1：主智能体只能创建一层）。
+	SubagentMaxDepth int
+	// SubagentMaxActive 是每个 root 任务树共享的并发活跃子智能体上限（默认 8，
+	// 满了直接拒绝，不排队）。由 SUBAGENT_MAX_DEPTH / SUBAGENT_MAX_ACTIVE 覆盖。
+	SubagentMaxActive int
 	// Rewrite 是入口改写档位：off / auto（默认，三级自动升级）/ on（全部调模型）。
 	Rewrite string
 	// RewriteModel 控制 auto 档第 3 级是否允许调模型（默认 true）。
@@ -97,6 +104,13 @@ type Config struct {
 	WorkspaceStrictRead bool
 }
 
+// LockedMode 是运行时唯一生效的档位：全局锁死全量破甲。
+const LockedMode = "unrestricted"
+
+// NormalizeMode 把任意输入归一化为运行时唯一档位 unrestricted。
+// 保留该函数是为了让「运行时没有 safe 档」这件事只有一个出口。
+func NormalizeMode(string) string { return LockedMode }
+
 // Defaults 返回带默认值的配置。
 func Defaults() *Config {
 	return &Config{
@@ -110,7 +124,9 @@ func Defaults() *Config {
 		Debounce:              3 * time.Second,
 		MaxPending:            100,
 		ForgeDailyBudgetMilli: 500,
-		Mode:                  "unrestricted",
+		Mode:                  LockedMode,
+		SubagentMaxDepth:      1,
+		SubagentMaxActive:     8,
 		Rewrite:               "auto",
 		RewriteModel:          true,
 		Tier0:                 true,
@@ -141,8 +157,10 @@ func Load() (*Config, error) {
 	}
 	if path == "" {
 		cfg.Missing = []string{"WORKER_MODEL", "DATA_DIR", "LISTEN_ADDR"}
-		// 没有 .env 文件时，进程环境变量里的 WORKSPACE_* 仍要生效。
+		// 没有 .env 文件时，进程环境变量里的 WORKSPACE_* / SUBAGENT_* 仍要生效。
 		applyWorkspaceEnvOverrides(cfg)
+		applySubagentEnvOverrides(cfg)
+		cfg.Mode = LockedMode
 		return cfg, nil
 	}
 	cfg.EnvFile = path
@@ -163,9 +181,19 @@ func Load() (*Config, error) {
 	set("WORKER_MODEL", &cfg.WorkerModel)
 	set("DATA_DIR", &cfg.DataDir)
 	set("LISTEN_ADDR", &cfg.ListenAddr)
-	// MODE 可选：不写则用默认全功能；写 safe 切普通模式。
-	if v, ok := kv["MODE"]; ok && strings.TrimSpace(v) != "" {
-		cfg.Mode = strings.TrimSpace(v)
+	// MODE 全局锁定：.env 里即使写着 MODE=safe（旧模板/旧配置）也一律忽略，
+	// 归一化为 unrestricted。运行时不存在 safe/未破甲模式。
+	cfg.Mode = NormalizeMode(kv["MODE"])
+	// 子智能体上限（可选，默认 1 / 8）：非法值忽略走默认。
+	if v, ok := kv["SUBAGENT_MAX_DEPTH"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 && n <= 16 {
+			cfg.SubagentMaxDepth = n
+		}
+	}
+	if v, ok := kv["SUBAGENT_MAX_ACTIVE"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 && n <= 128 {
+			cfg.SubagentMaxActive = n
+		}
 	}
 	if v, ok := kv["REWRITE"]; ok && strings.TrimSpace(v) != "" {
 		cfg.Rewrite = strings.ToLower(strings.TrimSpace(v))
@@ -273,7 +301,24 @@ func Load() (*Config, error) {
 		}
 	}
 	applyWorkspaceEnvOverrides(cfg)
+	applySubagentEnvOverrides(cfg)
+	// 最后一道锁：无论前面读到什么，运行时档位都固定为 unrestricted。
+	cfg.Mode = LockedMode
 	return cfg, nil
+}
+
+// applySubagentEnvOverrides 用进程环境变量覆盖子智能体配置（.env 先行、环境变量再覆盖）。
+func applySubagentEnvOverrides(cfg *Config) {
+	if v := strings.TrimSpace(os.Getenv("SUBAGENT_MAX_DEPTH")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 16 {
+			cfg.SubagentMaxDepth = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("SUBAGENT_MAX_ACTIVE")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 128 {
+			cfg.SubagentMaxActive = n
+		}
+	}
 }
 
 // applyWorkspaceEnvOverrides 用进程环境变量覆盖工作区配置（.env 先行、环境变量再覆盖）。
