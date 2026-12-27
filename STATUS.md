@@ -699,3 +699,13 @@ Remove-Item Env:GOOS,Env:GOARCH
 | Release | run `52067878966` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.7 （非 draft / 非 prerelease，`releases/latest` → v1.0.7；`007Agent-Win-Setup.exe` 61,646,807 B；`007Agent-Win-win64.zip` 61,349,499 B） |
 | 生产升级（2026-12-27 14:21） | `install\upgrade-rollback.ps1 -ServiceName super-agent -InstallDir X:\000777\sa007 -NewExe <v1.0.7 官方 exe> ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-142118`；新 exe 14,092,800 B / sha256 `D3C2A6AB5ECD57EB3E0B00F217CD37C64F79041EDA03C7ABBE2D81FC12FAC672`；服务 RUNNING；`GET /` 200（104,041 B，含 `btnDoctor` / `doctorPanel` / `/env/doctor`）、`GET /env/doctor` 200：`ok=true`，`正常 7 · 已修复 0 · 缺失 0 · 错误 0`，其中 `PATH 存在（键名 Path，27 个目录）`、`exec-probe ok`、`native-probe ok`、Git Bash / Python / Node 全部 `ok`；`GET /sessions` 200；启动日志 `executor ready (toolenv root=X:\000777\sa007-data\tools)`、`env doctor: 正常 7 · 已修复 0 · 缺失 0 · 错误 0 (ok=true)`；升级临时目录已删。 |
 
+## 阶段 18：WebUI 全黑背景「关灯」主题（v1.0.8，2026-12-27）
+
+- 右上角 `#btnTheme` 开灯/关灯按钮：浅色显示 🌙（关灯（全黑背景）），全黑下显示 ☀️（开灯（恢复浅色背景））。
+- `html.theme-black` 覆盖 CSS 变量：`--bg-page:#000`、`--bg-surface:#050505`、`--bg-card:#0b0b0b`、浅色文字/深色边框；topbar/遮罩/弹窗/斑马纹/diff 配色同步适配。
+- 选择持久化到 `localStorage.theme`；`<head>` 内联脚本在首屏渲染前加类，避免刷新白闪；`toggleTheme`/`updateThemeBtn` 在 `boot()` 接线。
+- 测试：`internal/gateway/ui_group_test.go` 增加主题标记断言；两个内嵌 `<script>` 均通过 `node --check`。
+
+### 18.1 发布与生产升级
+- 待打 tag `v1.0.8` / Release / 生产升级（记录随后补）。
+

@@ -35,6 +35,15 @@ func TestSidebarWorkspaceGroupingMarkup(t *testing.T) {
 			t.Fatalf("ui.html missing env doctor marker %q", want)
 		}
 	}
+	// 阶段 18：右上角开灯/关灯按钮 + 全黑背景主题（localStorage 记忆、首屏防白闪）。
+	for _, want := range []string{
+		`id="btnTheme"`, "theme-black", "toggleTheme", "updateThemeBtn", `localStorage.getItem("theme")`,
+		"关灯（全黑背景）", "开灯（恢复浅色背景）",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("ui.html missing black-theme marker %q", want)
+		}
+	}
 	// 对话页不能再直接把整段任务书当用户消息显示。
 	if strings.Contains(html, "truncateText(r.task_text, 400)") {
 		t.Fatal("chat view still renders raw task_text as user message")

@@ -17,6 +17,22 @@
     --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
     --side-w:280px;
   }
+  /* —— 关灯模式：全黑背景（右上角 🌙/☀️ 切换，localStorage 记忆）—— */
+  html.theme-black{
+    --bg-page:#000; --bg-surface:#050505; --bg-card:#0b0b0b;
+    --text-deep:#f3f4f6; --text-soft:#c4c8cc; --text-muted:#8b9096;
+    --border-soft:#26292d; --accent:#07c160; --accent-strong:#22c55e;
+    --accent-deep:#4ade80; --accent-wash:#0b1f13;
+    --warn:#fbbf24; --warn-bg:#1c1606; --bad:#f87171; --bad-bg:#1f0a0a;
+  }
+  html.theme-black body{background:#000;color:var(--text-deep)}
+  html.theme-black header.topbar{background:rgba(0,0,0,.96)}
+  html.theme-black .overlay,html.theme-black body.drawer-open #mask{background:rgba(0,0,0,.66)}
+  html.theme-black #lightbox{background:rgba(0,0,0,.92)}
+  html.theme-black .md .md-table tr:nth-child(even) td{background:rgba(255,255,255,.04)}
+  html.theme-black .diff .add{background:#0c2417;color:#4ade80}
+  html.theme-black .diff .del{background:#2a1010;color:#f87171}
+  html.theme-black .diff .hunk{background:#0d1a33;color:#93c5fd}
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html,body{height:100%}
   body{background:var(--bg-page);color:var(--text-deep);
@@ -484,6 +500,7 @@
   .grp-atmenu .at-item .m{color:var(--text-muted);font-size:11px;margin-left:auto}
   .grp-hint{font-size:11px;color:var(--text-muted);padding:0 10px 6px}
 </style>
+<script>try{if(localStorage.getItem("theme")==="black")document.documentElement.classList.add("theme-black");}catch(e){}</script>
 </head>
 <body>
 <header class="topbar">
@@ -492,6 +509,7 @@
     <div class="brand"><img class="brand-logo" src="/assets/007-logo.png" alt="007 Agent"><span class="brand-sub">工作台</span></div>
     <div class="spacer"></div>
     <button class="icon" id="btnRail" title="产物与步骤（右栏）">⧉</button>
+    <button class="icon" id="btnTheme" title="关灯（全黑背景）">🌙</button>
   </div>
 </header>
 <div id="mask"></div>
@@ -1342,6 +1360,21 @@ function renderInlineRunning(){
   if(stream && stream.scrollHeight-stream.scrollTop-stream.clientHeight < 120) stream.scrollTop = stream.scrollHeight;
 }
 
+// —— 开灯 / 关灯：全黑背景（右上角按钮，localStorage 记忆）——
+function updateThemeBtn(){
+  const black = document.documentElement.classList.contains("theme-black");
+  const btn = $("btnTheme");
+  if(!btn) return;
+  btn.textContent = black ? "☀️" : "🌙";
+  btn.title = black ? "开灯（恢复浅色背景）" : "关灯（全黑背景）";
+  btn.setAttribute("aria-label", btn.title);
+}
+function toggleTheme(){
+  const black = document.documentElement.classList.toggle("theme-black");
+  try{ localStorage.setItem("theme", black ? "black" : "light"); }catch(e){}
+  updateThemeBtn();
+}
+
 function initEvents(){
   try{
     const es = new EventSource("/events");
@@ -1391,6 +1424,8 @@ function initEvents(){
 }
 
 async function boot(){
+  $("btnTheme").onclick = toggleTheme;
+  updateThemeBtn();
   initSidebar();
   initRail();
   initViewTabs();
