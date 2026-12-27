@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,8 @@ import (
 	"007-super-agent/internal/sanitize"
 	"007-super-agent/internal/selfevolve"
 	"007-super-agent/internal/subagent"
+	"007-super-agent/internal/sysenv"
+	"007-super-agent/internal/toolenv"
 	"007-super-agent/internal/triage"
 	"007-super-agent/internal/watchdog"
 )
@@ -592,7 +595,15 @@ func runDaemon(ctx context.Context, shadowFlag bool, dataDirFlag, listenFlag str
 	}
 
 	ex := &executor.Executor{Ledger: led}
-	log.Printf("executor ready")
+	// 阶段 17：环境自检 + 便携运行时管理（只装到 007 工具目录 <dataDir>/tools）。
+	// 启动时做基础环境兜底（PATH 真缺失用系统默认；Windows USERPROFILE 可从 HOME 回退）。
+	envMgr := toolenv.NewManager(filepath.Join(dataDir, "tools"))
+	if sysenv.EnsureProcessBasics(runtime.GOOS) {
+		log.Printf("env: 基础环境变量缺失，已用系统默认值兜底")
+	}
+	envMgr.Activate()
+	ex.ToolEnv = envMgr
+	log.Printf("executor ready (toolenv root=%s)", envMgr.Root)
 
 	wd := watchdog.New(led, dbPath, nil)
 	// 第 22 步：语义索引自动增量重建。精炼成功后由 RefineLoop 经
@@ -755,6 +766,21 @@ func runDaemon(ctx context.Context, shadowFlag bool, dataDirFlag, listenFlag str
 		}
 		gw.SetSubagentView(rt)
 		log.Printf("subagent ready: maxDepth=%d maxActive=%d store=%s", cfg.SubagentMaxDepth, cfg.SubagentMaxActive, filepath.Join(dataDir, "subagents"))
+	}
+	// 阶段 17：环境自检视图 + 自动补装进度 SSE 接线。
+	envRepairView := newEnvView(envMgr, cfg.ResolveWorkspaceDir(), func(ev map[string]any) {
+		gw.PublishEnvEvent(ev)
+	})
+	gw.SetEnvView(envRepairView)
+	ex.OnEnvEvent = func(taskID string, ev toolenv.Event) {
+		gw.PublishEnvEvent(envEventMap(ev))
+	}
+	envRep := envMgr.Doctor(ctx, toolenv.DoctorOptions{WorkDir: cfg.ResolveWorkspaceDir()})
+	log.Printf("env doctor: %s (ok=%v)", envRep.Summary, envRep.OK)
+	for _, c := range envRep.Checks {
+		if c.Status == "missing" || c.Status == "error" {
+			log.Printf("env doctor: [%s] %s — %s", c.Status, c.Title, c.Detail)
+		}
 	}
 	// 工具注册表自动同步：每天 04:10 补齐 when_to_use（后台，不阻塞主流程）。
 	// 外部计划任务模式（externalSched）下不启动，由 sa007-registry-sync 任务接管。

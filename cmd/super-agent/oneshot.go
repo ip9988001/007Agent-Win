@@ -28,7 +28,9 @@ import (
 // dispatchOneShot 分发 L3 的一次性子命令（计划任务 / 健康门 / 任务计划生成）。
 // 返回 true 表示已识别并执行（调用方直接 return）。
 func dispatchOneShot(cmd string, args []string, dataDirFlag string) bool {
-	switch cmd {
+	switch strings.ToLower(strings.TrimSpace(cmd)) {
+	case "doctor":
+		runDoctorCmd(args, dataDirFlag)
 	case "ledger-backup":
 		runLedgerBackupCmd(args, dataDirFlag)
 	case "refine-run":

@@ -220,6 +220,13 @@
   .field .tip{font-size:11.5px;color:var(--text-muted);width:100%;padding-left:200px}
   .panel .pf{display:flex;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--border-soft);background:var(--bg-surface)}
   .panel .pf .sp{flex:1}
+  #doctorPanel .panel{width:min(760px,96vw)}
+  .doc-item{display:flex;gap:10px;align-items:flex-start;padding:7px 4px;border-bottom:1px dashed var(--border-soft)}
+  .doc-ico{width:20px;text-align:center;flex:0 0 auto}
+  .doc-main{flex:1;min-width:0}
+  .doc-title{font-size:13px;font-weight:600}
+  .doc-detail{font-size:11.5px;color:var(--text-muted);word-break:break-word;margin-top:2px;line-height:1.5}
+  .side-foot button+.side-foot button{margin-top:2px}
   @media(max-width:760px){
     .field{flex-direction:column;align-items:stretch;gap:4px}
     .field label{width:auto}
@@ -499,7 +506,10 @@
     </div>
     <div class="side-search"><input id="search" placeholder="搜索会话 / 工作区…" autocomplete="off"></div>
     <div class="side-body" id="sessions"></div>
-    <div class="side-foot"><button id="btnSettings" title="设置与清单">⚙ <span>设置与清单</span></button></div>
+    <div class="side-foot">
+      <button id="btnDoctor" title="环境自检">🩺 <span>环境自检</span></button>
+      <button id="btnSettings" title="设置与清单">⚙ <span>设置与清单</span></button>
+    </div>
     <div class="side-resize" id="resize"></div>
   </aside>
   <section class="center">
@@ -539,6 +549,18 @@
       <span class="hint" id="saveHint"></span><div class="sp"></div>
       <button id="btnRestart">重启服务</button>
       <button class="primary" id="btnSaveSettings">保存配置</button>
+    </div>
+  </div>
+</div>
+<div class="overlay" id="doctorPanel">
+  <div class="panel">
+    <div class="ph"><b>环境自检</b><span class="hint" id="doctorHint"></span><div class="spacer" style="flex:1"></div>
+      <button id="btnCloseDoctor">关闭</button></div>
+    <div class="pbody" id="doctorBody"><div class="hint">加载中…</div></div>
+    <div class="pf">
+      <span class="hint" id="doctorFootHint">自动修复只装到 007 自己的工具目录，不改系统环境</span><div class="sp"></div>
+      <button id="btnDoctorRepair">自动修复缺失组件</button>
+      <button class="primary" id="btnDoctorRefresh">重新检测</button>
     </div>
   </div>
 </div>
@@ -1326,6 +1348,16 @@ function initEvents(){
     let t = null;
     es.onmessage = (e)=>{
       let d = null; try{ d = JSON.parse(e.data); }catch{ return; }
+      if(d && d.type==="env"){
+        const panel = $("doctorPanel");
+        if(panel && panel.classList.contains("open")){
+          const prefix = (d.component && d.component !== "*") ? (d.component + "：") : "";
+          $("doctorFootHint").textContent = prefix + (d.message || "");
+          clearTimeout(S.docTimer);
+          S.docTimer = setTimeout(()=>{ if($("doctorPanel").classList.contains("open")) loadDoctor(); }, d.stage==="complete" ? 200 : 1200);
+        }
+        return;
+      }
       if(d && d.type==="group"){
         if(S.rail && S.rail.open && S.rail.tab==="group" && S.rail.task===d.group_id){
           clearTimeout(S.grpTimer);
@@ -1788,6 +1820,39 @@ async function loadGroup(scroll){
 
 // —— 设置与清单 ——
 let curTab = "tools";
+// —— 环境自检 / 自动修复（阶段 17）——
+function docIco(st){ return st==="ok"?"✅":(st==="fixed"?"🛠️":(st==="missing"?"⚠️":"❌")); }
+function renderDoctor(rep){
+  const body=$("doctorBody"), hint=$("doctorHint");
+  if(!rep || !rep.checks){ body.innerHTML='<div class="hint">暂无自检结果</div>'; return; }
+  hint.textContent = (rep.summary || "") + (rep.repairing ? " · 自动修复中…" : "");
+  body.innerHTML = rep.checks.map(c=>`<div class="doc-item">
+      <div class="doc-ico">${docIco(c.status)}</div>
+      <div class="doc-main"><div class="doc-title">${esc(c.title||c.id)}</div>
+        <div class="doc-detail">${esc(c.detail||"")}${c.path?'<br><span class="mono">'+esc(c.path)+'</span>':""}</div></div>
+    </div>`).join("");
+  const btn = $("btnDoctorRepair");
+  const canFix = !rep.repairing && rep.checks.some(c=>c.status==="missing" && c.action==="auto_install");
+  btn.disabled = !canFix;
+  btn.textContent = rep.repairing ? "自动修复中…" : "自动修复缺失组件";
+}
+async function loadDoctor(){
+  try{
+    const rep = await jget("/env/doctor");
+    S.doctor = rep; renderDoctor(rep);
+    if(rep.repairing){ clearTimeout(S.docTimer); S.docTimer = setTimeout(()=>{ if($("doctorPanel").classList.contains("open")) loadDoctor(); }, 1500); }
+  }catch(e){ $("doctorHint").textContent = "自检失败：" + e.message; }
+}
+async function openDoctor(){ $("doctorPanel").classList.add("open"); await loadDoctor(); }
+async function repairEnv(){
+  try{
+    const r = await fetch("/env/repair", {method:"POST"});
+    if(!r.ok) throw new Error(await r.text());
+    $("doctorFootHint").textContent = "已开始自动修复，进度会实时显示…";
+    await loadDoctor();
+  }catch(e){ $("doctorFootHint").textContent = "启动修复失败：" + e.message; }
+}
+
 function openSettings(){ $("settingsPanel").classList.add("open"); loadTab(curTab); }
 async function loadTab(t){
   curTab = t;
@@ -1856,6 +1921,10 @@ async function restartService(){
 }
 $("btnCloseFile").onclick = ()=> $("fileModal").classList.remove("open");
 $("btnSettings").onclick = openSettings;
+$("btnDoctor").onclick = openDoctor;
+$("btnCloseDoctor").onclick = ()=> $("doctorPanel").classList.remove("open");
+$("btnDoctorRefresh").onclick = ()=> loadDoctor();
+$("btnDoctorRepair").onclick = ()=> repairEnv();
 $("btnCloseSettings").onclick = ()=> $("settingsPanel").classList.remove("open");
 document.querySelectorAll(".tab").forEach(el=> el.onclick = ()=> loadTab(el.dataset.tab));
 $("btnSaveSettings").onclick = saveSettings;

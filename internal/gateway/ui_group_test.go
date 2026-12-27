@@ -27,6 +27,14 @@ func TestSidebarWorkspaceGroupingMarkup(t *testing.T) {
 			t.Fatalf("ui.html missing view-tab marker %q", want)
 		}
 	}
+	// 阶段 17：环境自检/自动修复入口（侧栏按钮 + 弹窗 + API 调用 + SSE 刷新）。
+	for _, want := range []string{
+		`id="btnDoctor"`, `id="doctorPanel"`, `id="btnDoctorRepair"`, `/env/doctor`, `/env/repair`, `repairEnv`, `type==="env"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("ui.html missing env doctor marker %q", want)
+		}
+	}
 	// 对话页不能再直接把整段任务书当用户消息显示。
 	if strings.Contains(html, "truncateText(r.task_text, 400)") {
 		t.Fatal("chat view still renders raw task_text as user message")

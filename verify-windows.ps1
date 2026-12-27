@@ -328,6 +328,46 @@ if (-not $SkipSmoke) {
       $r = Invoke-Http -Method 'GET' -Path '/'
       Add-Check 'GET / → 200 (WebUI)' ($r.Code -eq 200 -and $r.Body.Length -gt 100) ("status=$($r.Code) bytes=$($r.Body.Length)")
 
+      # 4.1b 环境自检接口（阶段 17）：GET /env/doctor → 200，真实探测正常
+      $r = Invoke-Http -Method 'GET' -Path '/env/doctor'
+      $docOk = $false
+      if ($r.Code -eq 200) {
+        try {
+          $dj = $r.Body | ConvertFrom-Json
+          $execOk = @($dj.checks | Where-Object { $_.id -eq 'exec-probe' -and ($_.status -eq 'ok' -or $_.status -eq 'fixed') }).Count -ge 1
+          $natOk = @($dj.checks | Where-Object { $_.id -eq 'native-probe' -and ($_.status -eq 'ok' -or $_.status -eq 'fixed') }).Count -ge 1
+          $docOk = ($dj.ok -eq $true) -and $execOk -and $natOk
+        } catch { $docOk = $false }
+      }
+      Add-Check 'GET /env/doctor → 200（exec-probe/native-probe 正常）' $docOk ("status=$($r.Code)")
+
+      # 4.1c doctor 子命令（混合大小写 Path 环境，模拟 Windows 服务环境变量键名）
+      $docJson = Join-Path $tmp 'doctor.json'
+      $docBat = Join-Path $tmp 'doctor-env.cmd'
+      $batLines = @(
+        '@echo off'
+        'set "PATH="'
+        'set "Path=C:\Windows\System32;C:\Windows"'
+        'set "SystemRoot=C:\Windows"'
+        ('set "USERPROFILE=' + $env:USERPROFILE + '"')
+        ('set "WORKSPACE_DIR=' + $isoWs + '"')
+        ('"' + $verifyExe + '" doctor --json --data-dir "' + $isoData + '" > "' + $docJson + '" 2>nul')
+      )
+      [System.IO.File]::WriteAllLines($docBat, $batLines, (New-Object System.Text.UTF8Encoding($false)))
+      $pdoc = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList @('/c', $docBat) -Wait -PassThru -WindowStyle Hidden
+      $docCliOk = $false
+      $docDetail = "exit=$($pdoc.ExitCode)"
+      if (Test-Path $docJson) {
+        try {
+          $cdj = Get-Content $docJson -Raw -Encoding UTF8 | ConvertFrom-Json
+          $keyName = [string](@($cdj.checks | Where-Object { $_.id -eq 'env-path' })[0].detail)
+          $execStatus = [string](@($cdj.checks | Where-Object { $_.id -eq 'exec-probe' })[0].status)
+          $docCliOk = ($pdoc.ExitCode -eq 0) -and ($cdj.ok -eq $true) -and ($keyName -match 'Path') -and ($execStatus -eq 'ok' -or $execStatus -eq 'fixed')
+          $docDetail += " env=$keyName exec=$execStatus"
+        } catch { $docDetail += ' parse-error' }
+      }
+      Add-Check 'doctor CLI（Path 混合大小写）→ exit 0 / exec-probe 正常' $docCliOk $docDetail
+
       # 4.2 GET /sessions
       $r = Invoke-Http -Method 'GET' -Path '/sessions'
       Add-Check 'GET /sessions → 200' ($r.Code -eq 200 -and $r.Body -match 'smoke-sess') ("status=$($r.Code) body=$($r.Body.Substring(0, [Math]::Min(120, $r.Body.Length)))")

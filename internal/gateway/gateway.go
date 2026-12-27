@@ -156,6 +156,14 @@ type SubagentView interface {
 	GroupInterrupt(rootID, memberID string) (any, error)
 }
 
+// EnvView 是环境自检 / 自动修复视图（阶段 17，main 启动时接 toolenv 适配器）。
+type EnvView interface {
+	// Doctor 返回当前环境自检报告（不下载；GET /env/doctor）。
+	Doctor() any
+	// Repair 在后台启动缺失组件的自动补装（POST /env/repair）；已在修复中不重复启动。
+	Repair() error
+}
+
 // Gateway 是双车道入口网关：HTTP 收信 → 落盘/合并/排队 → 双车道处理。
 type Gateway struct {
 	cfg     *config.Config
@@ -185,6 +193,7 @@ type Gateway struct {
 	inspect   InspectView  // 工具/skills/capabilities 只读清单
 	settings  SettingsView // 白名单配置读写
 	subagents SubagentView // 协作群聊（阶段 13）；nil 时 /groups 返回 404
+	env       EnvView      // 环境自检/自动修复（阶段 17）；nil 时 /env/* 返回 404
 	events    *eventBus    // 任务开始/结束事件（SSE）
 
 	stop chan struct{}
@@ -208,6 +217,9 @@ func (g *Gateway) SetSettingsView(v SettingsView) { g.settings = v }
 
 // SetSubagentView 注入协作群聊视图（main 启动时接 daemon 适配器）。
 func (g *Gateway) SetSubagentView(v SubagentView) { g.subagents = v }
+
+// SetEnvView 注入环境自检/修复视图（main 启动时接 toolenv 适配器）。
+func (g *Gateway) SetEnvView(v EnvView) { g.env = v }
 
 // Submit 把一条任务信封直接推进网关队列（等价于 POST /wake 的入队段）：
 // 子智能体结算唤醒父任务、群聊发给主智能体都用它，复用同一套防抖/车道/持久化。
@@ -331,6 +343,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/groups/") || r.URL.Path == "/groups" {
 		g.serveGroups(w, r)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/env/doctor" {
+		g.serveEnvDoctor(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/env/repair" {
+		g.serveEnvRepair(w, r)
 		return
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/assets/") {
@@ -1216,6 +1236,48 @@ func (g *Gateway) PublishGroupEvent(ev map[string]any) {
 		return
 	}
 	g.events.publish(msg)
+}
+
+// PublishEnvEvent 广播一条环境自检/自动补装进度事件（SSE type=env）。
+func (g *Gateway) PublishEnvEvent(ev map[string]any) {
+	if g.events == nil || ev == nil {
+		return
+	}
+	cp := make(map[string]any, len(ev)+1)
+	for k, v := range ev {
+		cp[k] = v
+	}
+	cp["type"] = "env"
+	msg, err := json.Marshal(cp)
+	if err != nil {
+		return
+	}
+	g.events.publish(msg)
+}
+
+// serveEnvDoctor 返回环境自检报告（GET /env/doctor）。
+func (g *Gateway) serveEnvDoctor(w http.ResponseWriter, r *http.Request) {
+	if g.env == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(g.env.Doctor())
+}
+
+// serveEnvRepair 触发缺失组件自动补装（POST /env/repair，后台执行）。
+func (g *Gateway) serveEnvRepair(w http.ResponseWriter, r *http.Request) {
+	if g.env == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if err := g.env.Repair(); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "started": true})
 }
 
 // PublishThinking 广播一条"思考"（模型思维链摘要）。
