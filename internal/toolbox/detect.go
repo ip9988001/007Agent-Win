@@ -453,6 +453,13 @@ func detectWindowsKits(want string) string {
 }
 
 func detectCheatEngine(ver string, it Item) string {
+	// 1) 卸载注册表：按 DisplayName 里的版本号定位安装目录（例如 CE77 默认装到
+	//    "C:\Program Files\Cheat Engine" 而不是带版本号的目录）。
+	for _, loc := range uninstallLocationsFor("cheat engine " + ver) {
+		if p := findPrimary(loc, it.Bins); p != "" {
+			return p
+		}
+	}
 	dirs := []string{
 		filepath.Join(programFiles(), "Cheat Engine "+ver),
 		filepath.Join(programFilesX86(), "Cheat Engine "+ver),

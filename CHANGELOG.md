@@ -2,6 +2,15 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.13] - 2026-12-27
+
+### Fixed
+- **Cheat Engine 7.7 静默安装后检测不到（阶段 22 热修）**：CE77 Inno 安装器默认装到 `C:\Program Files\Cheat Engine`（目录名不带版本号），原检测只看 `Cheat Engine 7.7` 等版本目录 → 静默安装成功却仍报 `downloaded`。修复：
+  - `internal/toolbox/winreg_windows.go` / `winreg_other.go`（新）：`uninstallLocationsFor(match)` 读取 HKLM/HKCU（含 WOW6432Node）卸载注册表，按 `DisplayName` 包含 `cheat engine 7.7` 定位 `InstallLocation` / `DisplayIcon` / `UninstallString` 所在目录；
+  - `detectCheatEngine` 先查卸载注册表位置（按版本号精确匹配，CE74/CE77 互不误报），再查版本号目录/PATH；
+  - `manifest.json` 给 `ce-ce77` 补上检测可执行文件名 `bins`（`Cheat Engine.exe` 等，之前 installer 项 bins 为空导致匹配不到）。
+- 实测：生产上经 `POST /toolbox/install {"ids":["ce-ce77"]}` 静默安装成功到 `C:\Program Files\Cheat Engine\Cheat Engine.exe`；修复后检测状态为 `ok`。
+
 ## [v1.0.12] - 2026-12-27
 
 ### Added / Changed

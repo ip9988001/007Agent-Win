@@ -817,6 +817,16 @@ Remove-Item Env:GOOS,Env:GOARCH
 - `verify-windows.ps1`：**34 PASS / 0 FAIL**（`[VERIFY RESULT] PASS`）。
 - 真机实测（Administrator，临时数据目录）：`toolbox install build-vs-buildtools --download-only` → 状态 `downloaded`；`toolbox install runtime-7zip` → 下载后静默 `/S` 安装成功，检测 `C:\Program Files\7-Zip\7z.exe` 为 `ok`（本机现有 7-Zip 25.01）；36 项说明字段全部非空；`install-all-tools.ps1 -CheckOnly` 可正常检测（输出 36 项）。
 
-### 22.3 发布与生产升级
-- 待打 tag `v1.0.12` / Release / 生产升级（记录随后补）。
+### 22.3 发布与生产升级（v1.0.12）
+- 待补记录（v1.0.12 已发布，生产已升级；随后补精确数据）。
+
+## 阶段 22 热修：Cheat Engine 7.7 静默安装检测（v1.0.13，2026-12-27）
+
+### 22.4 问题与修复
+- 现象：生产 `POST /toolbox/install {"ids":["ce-ce77"]}` 日志显示静默安装结束，但状态仍 `downloaded`（检测不到）。
+- 原因：CE77 Inno 安装器默认装到 `C:\Program Files\Cheat Engine`（不带 7.7 版本号目录），且 installer 项 `bins` 为空导致注册表目录匹配也落空。
+- 修复：新增 `internal/toolbox/winreg_windows.go`/`winreg_other.go`（`uninstallLocationsFor` 读 HKLM/HKCU 卸载注册表按 DisplayName 匹配版本并取 InstallLocation/DisplayIcon/UninstallString 目录）；`detectCheatEngine` 先查注册表按版本精确匹配（CE74/CE77 不互串），再查版本目录/PATH；`manifest.json` 给 `ce-ce77` 补 `bins: ["Cheat Engine.exe","CheatEngine.exe","cheatengine-x86_64.exe","cheatengine-x86_64-SSE4-AVX2.exe"]`。
+- 复测：本机 CLI 检测 `ce-ce77` → `ok | C:\Program Files\Cheat Engine\Cheat Engine.exe`；生产升级 v1.0.13 后应同样识别（当前 `summary ok=5 missing=31`：ghidra、jdk25、innoextract、runtime-7zip、ce-ce77）。
+- 验收：`go build/vet/GOOS=linux build/go test ./...` 全过；`verify-windows.ps1` 34 PASS / 0 FAIL。
+- 发布：待打 tag `v1.0.13` / Release / 生产升级（记录随后补）。
 

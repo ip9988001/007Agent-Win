@@ -331,7 +331,12 @@
     "original": "CE77-offline-installer.exe",
     "size": 34691006,
     "sha256": "954e910acd9f7ef0ab85332e7481e85409f8e5a83cb9d9b7a68d25bc0cf2d04c",
-    "bins": [],
+    "bins": [
+      "Cheat Engine.exe",
+      "CheatEngine.exe",
+      "cheatengine-x86_64.exe",
+      "cheatengine-x86_64-SSE4-AVX2.exe"
+    ],
     "verify_args": [],
     "version_match": "",
     "system_detect": "ce77",
