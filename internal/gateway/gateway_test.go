@@ -1102,9 +1102,19 @@ func TestMergeKeepsAppendedText(t *testing.T) {
 	if !strings.Contains(text, "[60 秒内追加的消息]") {
 		t.Fatalf("handler text = %q, want append header", text)
 	}
-	ents, err := os.ReadDir(filepath.Join(dir, "receipts"))
-	if err != nil || len(ents) != 1 {
-		t.Fatalf("receipt files = %d, err = %v", len(ents), err)
+	// 回执文件在 handler 返回后的 finish() 里异步落盘：轮询等待（CI 满载时
+	// handler 刚被调用就立刻 ReadDir 可能还没写完，曾导致 windows-latest 偶发失败）。
+	var ents []os.DirEntry
+	rdeadline := time.Now().Add(5 * time.Second)
+	for {
+		ents, err = os.ReadDir(filepath.Join(dir, "receipts"))
+		if err == nil && len(ents) == 1 {
+			break
+		}
+		if time.Now().After(rdeadline) {
+			t.Fatalf("receipt files = %d, err = %v", len(ents), err)
+		}
+		time.Sleep(30 * time.Millisecond)
 	}
 	if !strings.Contains(ents[0].Name(), "-t1-") {
 		t.Fatalf("receipt name = %q, want task_id t1 in name", ents[0].Name())
