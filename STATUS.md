@@ -818,7 +818,13 @@ Remove-Item Env:GOOS,Env:GOARCH
 - 真机实测（Administrator，临时数据目录）：`toolbox install build-vs-buildtools --download-only` → 状态 `downloaded`；`toolbox install runtime-7zip` → 下载后静默 `/S` 安装成功，检测 `C:\Program Files\7-Zip\7z.exe` 为 `ok`（本机现有 7-Zip 25.01）；36 项说明字段全部非空；`install-all-tools.ps1 -CheckOnly` 可正常检测（输出 36 项）。
 
 ### 22.3 发布与生产升级（v1.0.12）
-- 待补记录（v1.0.12 已发布，生产已升级；随后补精确数据）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `58b71e6` feat(toolbox): detailed 36 tool descriptions, install-all UAC bat/ps1, all/download-only modes (stage 22) |
+| CI | tag v1.0.12 run `52083536760` success；main run `52083529044` success |
+| Release | run `52083536777` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.12 （`007Agent-Win-Setup.exe` 61,791,433 B；`007Agent-Win-win64.zip` 61,494,813 B） |
+| 生产升级（2026-12-27 16:50） | `upgrade-rollback.ps1` exit 0；回滚包 `X:\000777\sa007\rollback\20261227-165041`；新 exe 14,296,064 B / sha256 `75F4F328A6004A5FB6E6B58F23977D4348EA0E6C4C4E9880671BD5FAA8301532`；服务 RUNNING；`GET /` 200（121,645 B，含 `tbx-facts` / 「一键安装全部（含安装器）」/ `download_only:true` / `install-all-tools.bat` 提示）；`GET /toolbox/check` 200：`total=36 ok=4 missing=32`（ghidra、jdk25、re-innoextract、runtime-7zip），36 项 `what/functions/usage` 全非空；已复制 `install-all-tools.bat`/`.ps1` 到 `X:\000777\sa007`；`install-all-tools.ps1 -CheckOnly` 自动识别 exe/数据目录（`X:\000777\sa007-data`）/配置（`X:\000777\super-agent.env`）并 exit 0；`/env/doctor` 仍 ok。 |
 
 ## 阶段 22 热修：Cheat Engine 7.7 静默安装检测（v1.0.13，2026-12-27）
 
@@ -826,7 +832,13 @@ Remove-Item Env:GOOS,Env:GOARCH
 - 现象：生产 `POST /toolbox/install {"ids":["ce-ce77"]}` 日志显示静默安装结束，但状态仍 `downloaded`（检测不到）。
 - 原因：CE77 Inno 安装器默认装到 `C:\Program Files\Cheat Engine`（不带 7.7 版本号目录），且 installer 项 `bins` 为空导致注册表目录匹配也落空。
 - 修复：新增 `internal/toolbox/winreg_windows.go`/`winreg_other.go`（`uninstallLocationsFor` 读 HKLM/HKCU 卸载注册表按 DisplayName 匹配版本并取 InstallLocation/DisplayIcon/UninstallString 目录）；`detectCheatEngine` 先查注册表按版本精确匹配（CE74/CE77 不互串），再查版本目录/PATH；`manifest.json` 给 `ce-ce77` 补 `bins: ["Cheat Engine.exe","CheatEngine.exe","cheatengine-x86_64.exe","cheatengine-x86_64-SSE4-AVX2.exe"]`。
-- 复测：本机 CLI 检测 `ce-ce77` → `ok | C:\Program Files\Cheat Engine\Cheat Engine.exe`；生产升级 v1.0.13 后应同样识别（当前 `summary ok=5 missing=31`：ghidra、jdk25、innoextract、runtime-7zip、ce-ce77）。
+- 复测：本机 CLI 检测 `ce-ce77` → `ok | C:\Program Files\Cheat Engine\Cheat Engine.exe`；生产升级 v1.0.13 后 `GET /toolbox/check` 为 `total=36 ok=5 missing=31`（ghidra、jdk25、re-innoextract、runtime-7zip、ce-ce77），`ce-ce77` 状态 `ok`、路径 `C:\Program Files\Cheat Engine\Cheat Engine.exe`。
 - 验收：`go build/vet/GOOS=linux build/go test ./...` 全过；`verify-windows.ps1` 34 PASS / 0 FAIL。
-- 发布：待打 tag `v1.0.13` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `9c4c851` fix(toolbox): detect Cheat Engine 7.7 via uninstall registry and bins (v1.0.13) |
+| CI | tag v1.0.13 run `52084882325` success；main run `52084875462` success |
+| Release | run `52084882310` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.13 （Latest；`007Agent-Win-Setup.exe` 61,792,466 B；`007Agent-Win-win64.zip` 61,499,516 B） |
+| 生产升级（2026-12-27 17:03） | `upgrade-rollback.ps1` exit 0；回滚包 `X:\000777\sa007\rollback\20261227-170323`；新 exe 14,304,768 B / sha256 `9D55613D9BF6947B1868B87AAE9DC4C380E6C09744BA419238C991B34D548506`；服务 RUNNING；`GET /` 200（121,645 B）；`GET /toolbox/check`：`total=36 ok=5 missing=31`、`ce-ce77` ok、`runtime-7zip` ok、36 项说明全非空；生产脚本仍在（`X:\000777\sa007\install-all-tools.bat/.ps1`）；`/env/doctor` ok 正常 7。 |
 
