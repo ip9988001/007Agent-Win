@@ -62,6 +62,49 @@ type SessionState struct {
 	LastAt       time.Time     `json:"last_at"`
 	PrevSessions []SessionPrev `json:"prev_sessions"`
 	Rollovers    int           `json:"rollovers"`
+	// —— 子智能体会话元数据（阶段 13；主会话为空）——
+	ParentTaskID    string `json:"parent_task_id,omitempty"`
+	RootTaskID      string `json:"root_task_id,omitempty"`
+	Origin          string `json:"origin,omitempty"` // "subagent" 表示子智能体会话
+	SubagentMode    string `json:"mode,omitempty"`   // continuable
+	Label           string `json:"label,omitempty"`
+	DelegationDepth int    `json:"delegation_depth,omitempty"`
+}
+
+// SessionMeta 是子智能体会话的元数据（写入 SessionState，供 /sessions 展示）。
+type SessionMeta struct {
+	ParentTaskID    string
+	RootTaskID      string
+	Origin          string
+	Mode            string
+	Label           string
+	DelegationDepth int
+}
+
+// SetSessionMeta 写入/更新一条会话的元数据（不存在则自动建一条 state）。
+// 用于子智能体创建时把 parent/origin/mode/label 挂到它的会话上，
+// 后续该会话的 RecordRound 只更新计数，不会清掉这些字段。
+func (s *SessionStore) SetSessionMeta(key string, meta SessionMeta) error {
+	if key == "" {
+		return fmt.Errorf("session: 空 key，拒绝写元数据")
+	}
+	if err := s.backupStateFile(); err != nil {
+		log.Printf("session: state 备份失败（继续写元数据）: %v", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.state[key]
+	if !ok || st == nil {
+		st = &SessionState{SessionID: NewSessionID(), LastAt: time.Now().UTC()}
+		s.state[key] = st
+	}
+	st.ParentTaskID = meta.ParentTaskID
+	st.RootTaskID = meta.RootTaskID
+	st.Origin = meta.Origin
+	st.SubagentMode = meta.Mode
+	st.Label = meta.Label
+	st.DelegationDepth = meta.DelegationDepth
+	return s.saveLocked()
 }
 
 // SessionRound 是历史文件里的一行（一轮任务）。

@@ -39,6 +39,7 @@ import (
 	"007-super-agent/internal/retrieval"
 	"007-super-agent/internal/sanitize"
 	"007-super-agent/internal/selfevolve"
+	"007-super-agent/internal/subagent"
 	"007-super-agent/internal/triage"
 	"007-super-agent/internal/watchdog"
 )
@@ -70,6 +71,7 @@ type daemon struct {
 	modelCall  triage.ModelCallFunc // 保留：分诊已从守护进程路径拆走，生产不再调 Triage；本字段仅测试桩用（main_direct_test.go）
 	session    string
 	shadow     bool
+	sub        *subRuntime // 子智能体运行时接线（阶段 13）；nil=未接线
 }
 
 func newSessionID() string {
@@ -83,6 +85,10 @@ func newSessionID() string {
 // 不经模型选择——模型漏记也不丢。L1 写失败只记日志，不阻塞回执。
 func (d *daemon) handle(env gateway.Envelope) string {
 	start := time.Now()
+	if d.sub != nil {
+		d.sub.beginTask(env)
+		defer d.sub.endTask(env.TaskID)
+	}
 	route, toolID, status := d.handleInner(env)
 	line := fmt.Sprintf("task %s route=%s tool=%s status=%s duration_ms=%d",
 		env.TaskID, route, toolID, status, time.Since(start).Milliseconds())
@@ -112,9 +118,11 @@ func (d *daemon) handleInner(env gateway.Envelope) (route, toolID, status string
 	// 原话前面（context + "\n---\n" + "用户新消息：" + text），前缀匹配与
 	// 长度判定必须用切出来的这一段；整段原话仍然原样交给模型。
 	cmdText := agent.RouteText(env.Text)
+	// 全功能路径门禁：运行时 MODE 已全局锁定 unrestricted，但影子模式仍只记不跑。
+	full := prompt.Enabled(d.mode) && !d.shadow
 	// ①.6 本地优先路由：把「用 rea …/审计一下 …/seo 体检 …」这类说法
 	// 归一成显式前缀，后面各关（直出五道闸门、指名能力）就都能认出来。
-	if d.route && prompt.Enabled(d.mode) {
+	if d.route && full {
 		if norm, hit := normalizeRoute(cmdText); hit {
 			log.Printf("task=%s route_alias %q -> %q", env.TaskID, cmdText, norm)
 			cmdText = norm
@@ -133,7 +141,7 @@ func (d *daemon) handleInner(env gateway.Envelope) (route, toolID, status string
 	}
 	// ②.6 方案讨论近路（P1）：用户要"先讨论/给方案"时不写任务书、不调工具，
 	// 一次调用直接出讨论稿——主循环的任务书环节正是这类内容的拒答点。
-	if d.plan && prompt.Enabled(d.mode) && planTalk(cmdText) {
+	if d.plan && full && planTalk(cmdText) {
 		if st, ok := d.answerPlan(env, cmdText); ok {
 			return "DIRECT", "plan", st
 		}
@@ -148,7 +156,7 @@ func (d *daemon) handleInner(env gateway.Envelope) (route, toolID, status string
 	// 但把「按哪几份能力文件做 + 踩过的坑」直接写进任务文本，省掉模型
 	// 自己 expand 两轮（每轮重发约 8,066 token）。
 	hinted := false
-	if d.route && prompt.Enabled(d.mode) {
+	if d.route && full {
 		if h, ok := capabilityHint(cmdText, d.capabilityRoot()); ok {
 			env.Text = h
 			hinted = true
@@ -163,7 +171,7 @@ func (d *daemon) handleInner(env gateway.Envelope) (route, toolID, status string
 	// 只在全功能模式生成（safe 档保持改造前的裸原话，golden 基线靠这条不变）。
 	// 关键收益：执行环节第一次知道自己的 taskID，能写对 data/workspace/<taskID>/report.md。
 	var memPtr *string
-	if prompt.Enabled(d.mode) {
+	if full {
 		// 真原话存档：改写会把敏感表述换掉，原话只留档不进 prompt（可追溯，
 		// 又不会把敏感词重新送回模型）。
 		facts := []string{}
@@ -200,7 +208,7 @@ func (d *daemon) handleInner(env gateway.Envelope) (route, toolID, status string
 //
 // 门禁与 tryTier0 同构：开关打开 且 MODE=unrestricted 且主循环已接线。
 func (d *daemon) tryDirect(env gateway.Envelope, cmdText string) (status string, ok bool) {
-	if !d.direct || !prompt.Enabled(d.mode) || d.ag == nil {
+	if !d.direct || d.shadow || !prompt.Enabled(d.mode) || d.ag == nil {
 		return "", false
 	}
 	if !chatOnly(cmdText) {
@@ -228,7 +236,7 @@ func (d *daemon) tryDirect(env gateway.Envelope, cmdText string) (status string,
 // 门禁三重：开关打开 且 MODE=unrestricted 且主循环已接线（d.ag 非 nil）。
 // safe 档在这里就返回，一行业务逻辑都不跑。
 func (d *daemon) tryTier0(env gateway.Envelope, cmdText string) (toolID, status string, ok bool) {
-	if !d.tier0 || !prompt.Enabled(d.mode) || d.ag == nil || d.reg == nil {
+	if !d.tier0 || d.shadow || !prompt.Enabled(d.mode) || d.ag == nil || d.reg == nil {
 		return "", "", false
 	}
 	prefix, tid, rest, hit := triage.Tier0Direct(d.reg, cmdText)
@@ -348,6 +356,14 @@ func (d *daemon) runAgent(env gateway.Envelope, memSummary *string) string {
 		return "agent_error"
 	}
 	log.Printf("task=%s agent status=%s steps=%d", env.TaskID, res.Status, res.CompletedSteps)
+	// 协作群聊：主智能体最终回复作为文本气泡广播（群 root = GroupID 或本次任务号）。
+	if d.sub != nil && res.ReplyDraft != "" {
+		root := env.GroupID
+		if root == "" {
+			root = env.TaskID
+		}
+		d.sub.EmitMainReply(root, res.ReplyDraft)
+	}
 	return res.Status
 }
 
@@ -713,6 +729,27 @@ func runDaemon(ctx context.Context, shadowFlag bool, dataDirFlag, listenFlag str
 		gw.SetAccountView(account.New(apiKey, llm.DefaultBaseURL))
 	}
 	gw.SetTaskView(&taskView{led: led, dataDir: dataDir})
+	// 阶段 13：子智能体系统接线（继承 007 全部能力 + 协作群聊）。
+	// 单进程内运行；子执行走独立 goroutine + 子信号量，不占网关 3 车道。
+	if d.ag != nil {
+		rt, serr := newSubRuntime(d, gw, cfg, dataDir)
+		if serr != nil {
+			log.Fatalf("subagent init: %v", serr)
+		}
+		d.sub = rt
+		d.ag.ToolHandler = func(ctx context.Context, taskID, toolID string, inputs []string) (string, int, bool) {
+			return rt.mgr.HandleTool(ctx, taskID, toolID, inputs)
+		}
+		d.ag.IsBuiltinTool = subagent.IsToolName
+		d.ag.ToolDocs = subagent.ToolDocs
+		d.ag.DelegationHint = true
+		d.ag.TakeSteer = rt.TakeSteer
+		d.ag.OnToolEvent = func(e agent.AgentToolEvent) {
+			rt.mgr.EmitToolEvent(e.TaskID, e.Iter, e.Kind, e.ToolID, e.Command, e.Status, e.ExitCode, e.Output, e.DurationMs)
+		}
+		gw.SetSubagentView(rt)
+		log.Printf("subagent ready: maxDepth=%d maxActive=%d store=%s", cfg.SubagentMaxDepth, cfg.SubagentMaxActive, filepath.Join(dataDir, "subagents"))
+	}
 	// 工具注册表自动同步：每天 04:10 补齐 when_to_use（后台，不阻塞主流程）。
 	// 外部计划任务模式（externalSched）下不启动，由 sa007-registry-sync 任务接管。
 	if externalSched {
@@ -888,6 +925,9 @@ waitStop:
 	shutCancel()
 	_ = srv.Close()
 	gw.Stop()
+	if d.sub != nil {
+		d.sub.mgr.Close()
+	}
 	log.Printf("stopped")
 	// 其余收尾由 defer 完成：refineCancel()（停后台循环/注册表轮询）→
 	// sem.Close() → ledger.Close() → closeLog()（关闭日志文件）。

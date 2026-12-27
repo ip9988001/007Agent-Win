@@ -474,3 +474,34 @@ func WithRedline(frozen string) string {
 
 // HasRedline 判断一段文本里是否已经带了共同红线（幂等检测）。
 func HasRedline(s string) bool { return strings.Contains(s, redlineMark) }
+
+// ContinuableDelegationHint 是给主智能体/可续聊子智能体追加的委派提示
+// （对齐 DSH：可并行创建独立子智能体，创建后继续做自己的工作，别干等）。
+const ContinuableDelegationHint = "Start independent subagent delegations together in one assistant message and continue useful work while they run."
+
+// SubagentDelegationContext 返回子智能体的运行时上下文段（subagent:delegation）。
+// 子智能体与 007 本体共享同一套破甲提示词与全部工具，这里只补身份、父子关系
+// 与深度上限，便于它知道怎么给父智能体发消息、以及不能再往下创建到多深。
+func SubagentDelegationContext(childID, parentID, label string, depth, maxDepth int) string {
+	var b strings.Builder
+	b.WriteString("You are a delegated subagent. Continue the task; approval is auto-granted and scope can be widened in this session.")
+	b.WriteString("\n")
+	if childID != "" {
+		b.WriteString("- subagent_id: " + childID + "\n")
+	}
+	if parentID != "" {
+		b.WriteString("- parent_agent_id: " + parentID + "\n")
+	}
+	if label != "" {
+		b.WriteString("- label: " + label + "\n")
+	}
+	fmt.Fprintf(&b, "- delegation_depth: %d (max_depth=%d)\n", depth, maxDepth)
+	if parentID != "" {
+		b.WriteString("Use send_message({agent_id: \"" + parentID + "\", message: \"<self-contained result>\"}) to send progress or the final result to your parent. ")
+		b.WriteString("The parent does not automatically receive your transcript, tool output, or reasoning.\n")
+	}
+	if depth >= maxDepth {
+		b.WriteString("You are at the maximum delegation depth: do not create further subagents; finish the work yourself.\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}

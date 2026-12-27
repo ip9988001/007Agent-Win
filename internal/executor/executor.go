@@ -90,6 +90,8 @@ type Result struct {
 	// 只读字段，不参与既有记账口径；单路硬封顶 1MB，超了截断并留标记。
 	StdoutFull string
 	StderrFull string
+	// ParentTaskID 是子智能体任务的父任务号（空=主任务），写进 execution_ledger。
+	ParentTaskID string
 }
 
 // Handle 是后台任务的句柄：Run 立刻返回它，不等结果。
@@ -126,6 +128,8 @@ type RunRequest struct {
 	Dir       string   // 工作目录（空 = 继承守护进程 cwd；锻造 staging 测试用它，
 	// 否则相对路径参数在守护进程 cwd 下找不到输入文件）
 	Timeout time.Duration // ≤30s 内联，>30s 后台；>1800s 截到 1800s
+	// ParentTaskID 是子智能体任务的父任务号（空=主任务），原样写进账本。
+	ParentTaskID string
 }
 
 // Executor 是直接执行层。
@@ -203,8 +207,9 @@ func (e *Executor) record(r *Result) error {
 		StdoutTail: r.StdoutTail,
 		ErrHead:    r.ErrHead,
 		DurationMs: r.DurationMs,
-		Status:     r.Status,
-		Mode:       r.Mode,
+		Status:       r.Status,
+		Mode:         r.Mode,
+		ParentTaskID: r.ParentTaskID,
 	}
 	_, err := e.Ledger.RecordExecution(rec)
 	if err != nil && isLedgerBusy(err) {
@@ -338,6 +343,7 @@ func (e *Executor) runCmd(ctx context.Context, req RunRequest, cmdStr string, ti
 			TaskID: req.TaskID, SessionID: req.SessionID, ToolID: req.ToolID, Command: cmdStr,
 			ExitCode: -1, Status: "failure", DurationMs: time.Since(start).Milliseconds(),
 			ErrHead: truncateRunes(fmt.Sprintf("executor: 启动失败: %v", serr), 600),
+			ParentTaskID: req.ParentTaskID,
 		}
 		if recErr := e.record(r); recErr != nil {
 			r.LedgerErr = recErr.Error()
@@ -367,6 +373,7 @@ func (e *Executor) runCmd(ctx context.Context, req RunRequest, cmdStr string, ti
 		DurationMs: dur.Milliseconds(),
 		StdoutFull: capFullOutput(stdout.String()),
 		StderrFull: capFullOutput(stderr.String()),
+		ParentTaskID: req.ParentTaskID,
 	}
 	if runErr != nil {
 		if ctx.Err() == context.DeadlineExceeded {
@@ -410,6 +417,7 @@ func (e *Executor) runNative(ctx context.Context, req RunRequest, cmdStr string,
 		DurationMs: dur.Milliseconds(),
 		StdoutFull: capFullOutput(stdout),
 		StderrFull: capFullOutput(stderr),
+		ParentTaskID: req.ParentTaskID,
 	}
 	if exitCode == 0 {
 		r.ExitCode = 0

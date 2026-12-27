@@ -22,6 +22,14 @@ type SessionBrief struct {
 	CumTokens int64     `json:"cum_tokens"`
 	Status    string    `json:"status"`
 	LastTask  string    `json:"last_task"`
+	// 子智能体会话元数据（主会话为空）：子会话出现在 /sessions 并带
+	// parent / origin / mode / label / delegation_depth。
+	ParentTaskID    string `json:"parent_task_id,omitempty"`
+	RootTaskID      string `json:"root_task_id,omitempty"`
+	Origin          string `json:"origin,omitempty"`
+	Mode            string `json:"mode,omitempty"`
+	Label           string `json:"label,omitempty"`
+	DelegationDepth int    `json:"delegation_depth,omitempty"`
 }
 
 // SessionRoundView 是会话详情里的一轮（展示用，原文已按 2000 字截断）。
@@ -92,6 +100,9 @@ func (s *SessionStore) ListSessions() any {
 		briefs = append(briefs, SessionBrief{
 			Key: k, SessionID: st.SessionID, Title: st.Title,
 			Turns: st.Turns, LastAt: st.LastAt, CumTokens: st.CumTokens,
+			ParentTaskID: st.ParentTaskID, RootTaskID: st.RootTaskID,
+			Origin: st.Origin, Mode: st.SubagentMode, Label: st.Label,
+			DelegationDepth: st.DelegationDepth,
 		})
 	}
 	s.mu.Unlock()
@@ -143,6 +154,9 @@ func (s *SessionStore) SessionDetail(key string, n int) any {
 	brief := SessionBrief{
 		Key: key, SessionID: st.SessionID, Title: st.Title,
 		Turns: st.Turns, LastAt: st.LastAt, CumTokens: st.CumTokens,
+		ParentTaskID: st.ParentTaskID, RootTaskID: st.RootTaskID,
+		Origin: st.Origin, Mode: st.SubagentMode, Label: st.Label,
+		DelegationDepth: st.DelegationDepth,
 	}
 	if len(views) > 0 {
 		last := views[len(views)-1]

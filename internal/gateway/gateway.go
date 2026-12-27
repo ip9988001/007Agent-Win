@@ -75,6 +75,9 @@ type Envelope struct {
 	TS         string `json:"ts"`                    // RFC3339 UTC
 	Seq        int64  `json:"seq,omitempty"`         // 发信方给的入站序号；0 表示没给，不做去重
 	SessionKey string `json:"session_key,omitempty"` // 跨任务会话 key（如 wecom:<door_id>）；空表示全新会话，不读写 state
+	// GroupID 是协作群 root 任务号（阶段 13）：子智能体结算唤醒父任务、
+	// 群聊发给主智能体的新轮都带着它，新任务仍落在同一个协作群里。
+	GroupID string `json:"group_id,omitempty"`
 }
 
 // Receipt 是立即返回的回执（不等待执行结果）。
@@ -141,6 +144,18 @@ type SessionView interface {
 	Delete(key string) error
 }
 
+// SubagentView 是协作群聊的数据/动作接口（阶段 13，由 daemon 适配实现）。
+// 返回 any 由 gateway 直接 JSON 编码，避免 gateway 反向依赖 subagent 包。
+type SubagentView interface {
+	// GroupDetail 返回协作群成员 + 最近事件（GET /groups/<root>）。
+	GroupDetail(rootID string) any
+	// GroupPost 处理群输入框发言：不带 @ 发给主智能体；@ 子智能体走 send_message。
+	// 返回 JSON 可编码的结果；error 时按 400 返回中文提示。
+	GroupPost(rootID, text string) (any, error)
+	// GroupInterrupt 请求停止某成员当前轮（POST /groups/<root>/members/<id>/interrupt）。
+	GroupInterrupt(rootID, memberID string) (any, error)
+}
+
 // Gateway 是双车道入口网关：HTTP 收信 → 落盘/合并/排队 → 双车道处理。
 type Gateway struct {
 	cfg     *config.Config
@@ -169,6 +184,7 @@ type Gateway struct {
 	uploadDir string       // 附件落盘目录；空时 /upload 返回 503
 	inspect   InspectView  // 工具/skills/capabilities 只读清单
 	settings  SettingsView // 白名单配置读写
+	subagents SubagentView // 协作群聊（阶段 13）；nil 时 /groups 返回 404
 	events    *eventBus    // 任务开始/结束事件（SSE）
 
 	stop chan struct{}
@@ -189,6 +205,24 @@ func (g *Gateway) SetInspectView(v InspectView) { g.inspect = v }
 
 // SetSettingsView 注入配置读写。
 func (g *Gateway) SetSettingsView(v SettingsView) { g.settings = v }
+
+// SetSubagentView 注入协作群聊视图（main 启动时接 daemon 适配器）。
+func (g *Gateway) SetSubagentView(v SubagentView) { g.subagents = v }
+
+// Submit 把一条任务信封直接推进网关队列（等价于 POST /wake 的入队段）：
+// 子智能体结算唤醒父任务、群聊发给主智能体都用它，复用同一套防抖/车道/持久化。
+func (g *Gateway) Submit(env Envelope) (merged, full bool, err error) {
+	if env.TaskID == "" || strings.TrimSpace(env.Text) == "" {
+		return false, false, fmt.Errorf("gateway: task_id 与 text 必填")
+	}
+	if err := validateTaskID(env.TaskID); err != nil {
+		return false, false, err
+	}
+	if env.TS == "" {
+		env.TS = time.Now().UTC().Format(time.RFC3339)
+	}
+	return g.enqueue(env)
+}
 
 // InFlight 返回正在跑 + 排队中的任务数（重启前检查）。
 func (g *Gateway) InFlight() int {
@@ -293,6 +327,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/events" {
 		g.serveEvents(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/groups/") || r.URL.Path == "/groups" {
+		g.serveGroups(w, r)
 		return
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/assets/") {
@@ -1074,6 +1112,110 @@ func (g *Gateway) serveRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "restart_in": "2s"})
+}
+
+// serveGroups 处理协作群聊接口：
+//
+//	GET  /groups/<root>                            群详情（成员 + 事件流）
+//	POST /groups/<root>/messages {text}            群发言（默认→主；@→子智能体 send_message）
+//	POST /groups/<root>/members/<member>/interrupt 请求停止某子智能体当前轮
+func (g *Gateway) serveGroups(w http.ResponseWriter, r *http.Request) {
+	if g.subagents == nil {
+		http.NotFound(w, r)
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/groups")
+	rest = strings.TrimPrefix(rest, "/")
+	if rest == "" {
+		http.NotFound(w, r)
+		return
+	}
+	// /groups/<root>/members/<member>/interrupt
+	if r.Method == http.MethodPost && strings.Contains(rest, "/members/") && strings.HasSuffix(rest, "/interrupt") {
+		mid := strings.TrimPrefix(rest, "")
+		i := strings.Index(mid, "/members/")
+		root := mid[:i]
+		tail := strings.TrimPrefix(mid[i+len("/members/"):], "")
+		tail = strings.TrimSuffix(tail, "/interrupt")
+		if unescaped, err := url.PathUnescape(tail); err == nil {
+			tail = unescaped
+		}
+		if root == "" || tail == "" {
+			http.Error(w, "bad group member", http.StatusBadRequest)
+			return
+		}
+		res, err := g.subagents.GroupInterrupt(root, tail)
+		g.writeGroupResult(w, res, err)
+		return
+	}
+	i := strings.Index(rest, "/")
+	if i < 0 {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		root := rest
+		if unescaped, err := url.PathUnescape(root); err == nil {
+			root = unescaped
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(g.subagents.GroupDetail(root))
+		return
+	}
+	root, action := rest[:i], rest[i+1:]
+	if unescaped, err := url.PathUnescape(root); err == nil {
+		root = unescaped
+	}
+	if action != "messages" || r.Method != http.MethodPost {
+		http.NotFound(w, r)
+		return
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(body.Text) == "" {
+		g.writeGroupResult(w, nil, fmt.Errorf("消息不能为空，未发送"))
+		return
+	}
+	res, err := g.subagents.GroupPost(root, body.Text)
+	g.writeGroupResult(w, res, err)
+}
+
+// writeGroupResult 把群聊接口结果写成 JSON；error 用 400 + 中文提示。
+func (g *Gateway) writeGroupResult(w http.ResponseWriter, res any, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if res == nil {
+		res = map[string]any{"ok": true}
+	}
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+// PublishGroupEvent 广播一条协作群聊事件（SSE type=group）。
+// 事件体约定带 group_id / member_id / member_label / kind（text/tool_call/
+// tool_result/system/settle/status）。
+func (g *Gateway) PublishGroupEvent(ev map[string]any) {
+	if g.events == nil || ev == nil {
+		return
+	}
+	cp := make(map[string]any, len(ev)+1)
+	for k, v := range ev {
+		cp[k] = v
+	}
+	cp["type"] = "group"
+	msg, err := json.Marshal(cp)
+	if err != nil {
+		return
+	}
+	g.events.publish(msg)
 }
 
 // PublishThinking 广播一条"思考"（模型思维链摘要）。
