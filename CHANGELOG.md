@@ -12,6 +12,7 @@
   - **接口与 CLI**：`GET /toolbox/check`、`POST /toolbox/install`（ids / all_missing）；SSE `type=toolbox` 实时进度；`super-agent toolbox check [--json]`、`super-agent toolbox install <id...> [--missing] [--json]`。
   - **UI**：工具配置箱弹窗含统计（共 36 项 · 可用 · 库/源码 · 已下载安装包 · 缺失 · 异常）、分类标签（全部/逆向/修改/游戏/编译/运环/系统）、每项状态徽章/路径/验活详情、单项「下载安装/下载安装包」、底部「重新检测」与「一键补齐缺失（便携工具）」（不含安装器类）。
 - 测试：`internal/toolbox/toolbox_test.go`（默认清单 36/6 分类、zip 安装与验活、安装器下载态、SHA 校验失败、zip-slip、通配/相对路径查找、套件内包含识别）；`internal/gateway/toolbox_route_test.go`（检测/安装/空参数/报错/SSE 事件）；`ui_group_test.go` 增加阶段 21 标记断言；`verify-windows.ps1` 新增 GET /toolbox/check 与 toolbox CLI 检查（共 33 项）。
+- 运维说明：若机器访问 GitHub 需代理，在 `super-agent.env` 配置 `HTTPS_PROXY`/`HTTP_PROXY`（如 `http://127.0.0.1:10808`）与 `NO_PROXY=127.0.0.1,localhost,::1` 并重启服务；生产环境已配置并实测下载安装 `re-innoextract` 成功。
 
 ## [v1.0.10] - 2026-12-27
 

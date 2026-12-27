@@ -786,5 +786,13 @@ Remove-Item Env:GOOS,Env:GOARCH
 - 抓到一个调试期问题并已修：`toolbox install <ids> --data-dir` 因 Go flag 遇到位置参数停止解析而误写默认数据目录 → 改为手动解析参数支持混排（测试产生的默认目录 `tools_recommended` 已删）。
 
 ### 21.3 发布与生产升级
-- 待打 tag `v1.0.11` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `90f74c9` feat(toolbox): gear tool configurator detecting/installing 36 release tools (stage 21) |
+| CI | tag v1.0.11 run `52080993507` success；main run `52080986878` success |
+| Release | run `52080993426` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.11 （Latest，非 draft/prerelease；`007Agent-Win-Setup.exe` 61,765,521 B；`007Agent-Win-win64.zip` 61,467,743 B） |
+| 生产升级（2026-12-27 16:27） | `install\upgrade-rollback.ps1 ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-162740`；新 exe 14,266,368 B / sha256 `B84BA9423F7F935973AFEA1DA2D1E8CF19F1A79537E3E1FC4F3870A8ACE96619`；服务 RUNNING；`GET /` 200（119,516 B，含 `btnToolbox` / `toolboxPanel` / `/toolbox/check` / 「一键补齐缺失」）；`GET /toolbox/check` 200：`total=36 ok=2 missing=34`（检测到本机 `re-ghidra`、`re-jdk25`）；`GET /env/doctor` 仍 `ok=true 正常 7 · 已修复 0 · 缺失 0 · 错误 0`；升级临时目录已删。 |
+| 线上下载实测 | 首次 `POST /toolbox/install {"ids":["re-innoextract"]}` 失败：日志显示服务未配置代理，直连 GitHub 超时。检查 `X:\000777\super-agent.env` 无代理项 → 追加 `HTTPS_PROXY=http://127.0.0.1:10808`、`HTTP_PROXY=http://127.0.0.1:10808`、`NO_PROXY=127.0.0.1,localhost,::1` 并重启服务 → 再次安装 200，约 2 秒后 `re-innoextract` 状态 `ok`（`X:\000777\sa007-data\tools_recommended\re\re-innoextract\innoextract.exe`，`可调用：innoextract 1.9`）；当前 `GET /toolbox/check`：`total=36 ok=3 missing=33`；doctor 仍 `ok=true 正常 7`。 |
+| 备注 | 代理只写入本机生产 env（未入库）；Release 代码已包含下载失败时提示配置 `HTTPS_PROXY/HTTP_PROXY` 的中文错误。 |
 

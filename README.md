@@ -249,6 +249,7 @@ WebUI 右上角齿轮按钮 `⚙` →「工具配置箱」（纯脚本功能，�
 - **安装器类**（JDK 21、7-Zip、Cheat Engine 7.7、VS Build Tools、Windows SDK、WDK 共 6 项）只下载并校验安装包到管理目录，提示需管理员/手动安装。
 - CLI（可脚本化）：`super-agent toolbox check [--json]`；`super-agent toolbox install <id...> [--missing] [--json]`。
 - 接口：`GET /toolbox/check`；`POST /toolbox/install`（`{"ids":[...]}` 或 `{"all_missing":true}`）；SSE `type=toolbox` 实时进度。
+- 网络：下载走 GitHub Release；若机器访问 GitHub 需要代理，在 `super-agent.env` 加入 `HTTPS_PROXY` / `HTTP_PROXY`（例如 `http://127.0.0.1:10808`）与 `NO_PROXY=127.0.0.1,localhost,::1` 后重启服务，再点下载即可。
 
 ## 仓库结构
 
