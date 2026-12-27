@@ -15,6 +15,7 @@ func ArgvRuntimeKind(argv []string) string {
 	}
 	first := argv[0]
 	base := strings.ToLower(filepath.Base(first))
+	base = strings.TrimSuffix(base, ".exe") // 容忍模型/脚本写 Windows 风格解释器名
 	switch base {
 	case "bash", "sh":
 		return "bash"

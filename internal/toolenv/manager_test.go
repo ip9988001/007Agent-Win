@@ -43,7 +43,7 @@ func shaOf(b []byte) string {
 }
 
 func TestEnsureAutoInstallZipSingleFlight(t *testing.T) {
-	zipBytes := buildZip(t, map[string]string{"node.exe": "fake-node-binary"})
+	zipBytes := buildZip(t, map[string]string{"test.exe": "fake-runtime-binary"})
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&hits, 1)
@@ -55,10 +55,10 @@ func TestEnsureAutoInstallZipSingleFlight(t *testing.T) {
 
 	mgr := NewManager(t.TempDir())
 	mgr.Components = []Component{{
-		ID: "node", Title: "Node.js", Version: "9.9.9",
+		ID: "test-runtime", Title: "Test Runtime", Version: "9.9.9",
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		URLs: []string{srv.URL + "/node.zip"}, SHA256: shaOf(zipBytes),
-		Archive: "zip", Bins: []string{"node.exe"},
+		URLs: []string{srv.URL + "/runtime.zip"}, SHA256: shaOf(zipBytes),
+		Archive: "zip", Bins: []string{"test.exe"},
 	}}
 	mgr.HTTPClient = srv.Client()
 	mgr.Cooldown = 0
@@ -74,7 +74,7 @@ func TestEnsureAutoInstallZipSingleFlight(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			var events []Event
-			p, installed, err := mgr.Ensure(context.Background(), "NODE", func(ev Event) { events = append(events, ev) })
+			p, installed, err := mgr.Ensure(context.Background(), "TEST-RUNTIME", func(ev Event) { events = append(events, ev) })
 			results[i].p, results[i].installed, results[i].err = p, installed, err
 		}(i)
 	}
@@ -83,7 +83,7 @@ func TestEnsureAutoInstallZipSingleFlight(t *testing.T) {
 		if r.err != nil {
 			t.Fatalf("Ensure[%d] err=%v", i, r.err)
 		}
-		if !strings.HasSuffix(strings.ToLower(r.p), "node.exe") {
+		if !strings.HasSuffix(strings.ToLower(r.p), "test.exe") {
 			t.Fatalf("Ensure[%d] path=%q", i, r.p)
 		}
 		if _, err := os.Stat(r.p); err != nil {
@@ -94,8 +94,8 @@ func TestEnsureAutoInstallZipSingleFlight(t *testing.T) {
 		t.Fatalf("single-flight violated: server hits=%d, want 1", got)
 	}
 	// 第二次调用命中已安装，不再请求。
-	p2, installed2, err := mgr.Ensure(context.Background(), "node", nil)
-	if err != nil || installed2 || !strings.HasSuffix(strings.ToLower(p2), "node.exe") {
+	p2, installed2, err := mgr.Ensure(context.Background(), "test-runtime", nil)
+	if err != nil || installed2 || !strings.HasSuffix(strings.ToLower(p2), "test.exe") {
 		t.Fatalf("second Ensure: p=%q installed=%v err=%v", p2, installed2, err)
 	}
 	if got := atomic.LoadInt32(&hits); got != 1 {
@@ -111,13 +111,13 @@ func TestEnsureAutoInstallZipSingleFlight(t *testing.T) {
 	if !found {
 		t.Fatalf("BinDirs should include %s, got %v", filepath.Dir(p2), dirs)
 	}
-	if _, src, ok := mgr.Resolve("node"); !ok || src != "managed" {
+	if _, src, ok := mgr.Resolve("test-runtime"); !ok || src != "managed" {
 		t.Fatalf("Resolve after install = src %q ok=%v", src, ok)
 	}
 }
 
 func TestEnsureChecksumMismatchAndCooldown(t *testing.T) {
-	zipBytes := buildZip(t, map[string]string{"node.exe": "fake"})
+	zipBytes := buildZip(t, map[string]string{"test.exe": "fake"})
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&hits, 1)
@@ -127,17 +127,17 @@ func TestEnsureChecksumMismatchAndCooldown(t *testing.T) {
 
 	mgr := NewManager(t.TempDir())
 	mgr.Components = []Component{{
-		ID: "node", Title: "Node.js", Version: "1.0.0",
+		ID: "test-runtime", Title: "Test Runtime", Version: "1.0.0",
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		URLs: []string{srv.URL + "/node.zip"}, SHA256: strings.Repeat("0", 64),
-		Archive: "zip", Bins: []string{"node.exe"},
+		URLs: []string{srv.URL + "/runtime.zip"}, SHA256: strings.Repeat("0", 64),
+		Archive: "zip", Bins: []string{"test.exe"},
 	}}
 	mgr.HTTPClient = srv.Client()
 	fixed := time.Unix(1000, 0)
 	mgr.Now = func() time.Time { return fixed }
 	mgr.Cooldown = 30 * time.Second
 
-	_, _, err := mgr.Ensure(context.Background(), "node", nil)
+	_, _, err := mgr.Ensure(context.Background(), "test-runtime", nil)
 	if err == nil || !strings.Contains(err.Error(), "SHA-256 不匹配") {
 		t.Fatalf("want SHA mismatch error, got %v", err)
 	}
@@ -145,7 +145,7 @@ func TestEnsureChecksumMismatchAndCooldown(t *testing.T) {
 		t.Fatalf("hits=%d want 1", hits)
 	}
 	// 冷却期内再次调用：直接复用失败，不再发请求。
-	_, _, err2 := mgr.Ensure(context.Background(), "node", nil)
+	_, _, err2 := mgr.Ensure(context.Background(), "test-runtime", nil)
 	if err2 == nil || !strings.Contains(err2.Error(), "不重复下载") {
 		t.Fatalf("want cooldown error, got %v", err2)
 	}
@@ -161,13 +161,13 @@ func TestEnsureHTTP404FriendlyError(t *testing.T) {
 	defer srv.Close()
 	mgr := NewManager(t.TempDir())
 	mgr.Components = []Component{{
-		ID: "node", Title: "Node.js", Version: "1.0.0",
+		ID: "test-runtime", Title: "Test Runtime", Version: "1.0.0",
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		URLs: []string{srv.URL + "/missing.zip"}, SHA256: strings.Repeat("a", 64),
-		Archive: "zip", Bins: []string{"node.exe"},
+		Archive: "zip", Bins: []string{"test.exe"},
 	}}
 	mgr.HTTPClient = srv.Client()
-	_, _, err := mgr.Ensure(context.Background(), "node", nil)
+	_, _, err := mgr.Ensure(context.Background(), "test-runtime", nil)
 	if err == nil || !strings.Contains(err.Error(), "下载失败") || !strings.Contains(err.Error(), "HTTPS_PROXY") {
 		t.Fatalf("want friendly download error with proxy hint, got %v", err)
 	}

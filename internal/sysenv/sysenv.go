@@ -205,10 +205,10 @@ func DefaultPath(env []string, goos string) string {
 		}
 		sysRoot = strings.TrimRight(sysRoot, `\/`)
 		return strings.Join([]string{
-			filepath.Join(sysRoot, "System32"),
+			sysRoot + `\System32`,
 			sysRoot,
-			filepath.Join(sysRoot, "System32", "Wbem"),
-			filepath.Join(sysRoot, "System32", "WindowsPowerShell", "v1.0"),
+			sysRoot + `\System32\Wbem`,
+			sysRoot + `\System32\WindowsPowerShell\v1.0`,
 		}, ";")
 	}
 	return "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
