@@ -2,6 +2,21 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.7] - 2026-12-27
+
+### Fixed
+- **Windows 环境变量大小写误判（xlsx 任务 35 轮全部空转的根因）**：旧 `executor.checkEnv` 用 `"PATH="` 区分大小写匹配，Windows 服务环境里键名是 `Path` 导致所有工具启动前就被判 `Login Shell 环境缺失: 缺 PATH`。新增 `internal/sysenv` 统一环境变量处理：查找精确优先 + 大小写不敏感回退；Windows 去重避免 `Path/PATH` 双份；Unix 给子进程补规范大写 `PATH`；PATH 真缺失用平台默认兜底；Windows `USERPROFILE` 缺失可由 `HOME`/`HOMEDRIVE+HOMEPATH` 回退。
+- **环境自检下移，原生工具不再被误拦**：`checkEnv` 从 `Executor.Run` 顶部移到外部进程启动前（`native:` 分发之后），外部 shell 环境异常时进程内 `read/ls/edit/find/grep` 仍可用。
+- **007 自有命名空间大小写不敏感**：action / tool_id / category / subcategory、内置工具名（`SubAgent` 等）统一小写规范化；`@` 成员匹配已大小写不敏感。
+- **只读路径大小写回退**：`read/ls/edit/grep` 对已存在路径做「精确优先 + 唯一大小写变体」回退，同一路径出现多个候选时报「路径大小写不唯一」并提示准确大小写，不瞎猜。
+
+### Added
+- **环境自检 `doctor`**：`super-agent doctor [--fix] [--json]`；启动时自动跑一次并写日志。检查：环境变量 PATH（大小写/兜底）、真实子进程 `echo`、进程内原生 `ls`、工作区可写、Git Bash / Python / Node 可用性。
+- **便携运行时自动补装（`internal/toolenv`）**：只装到 007 自己的工具目录 `<DataDir>/tools/<组件>/<版本>`，不改系统 PATH/注册表、无需管理员。allowlist 内置：Git Bash（PortableGit 2.56.1）、Python 3.11.2（embeddable zip，自动补 `python3.exe` 与 site-packages）、Node.js 22.23.4（官方 win-x64 zip）。固定官方 URL + SHA-256 校验、下载体积上限、zip-slip 防护、解压/安装后实跑 `--version` 验活、rename 重试；同组件并发 single-flight、失败 30 秒冷却；失败返回中文可执行提示（代理配置 / 手动放置目录）。
+- **任务执行中缺工具自动补装并重试**：`Executor` 在执行 `.sh`/`.py`/`.js`/bash/python/node 命令前按需 `Ensure` 运行时，补装成功立即继续执行原命令；进度经网关 SSE `type=env` 广播；失败时返回结构化「环境缺失：自动安装 X 失败…」记入账本/轨迹，不空转。
+- **WebUI 环境自检**：侧栏「环境自检」按钮 → 弹窗展示各项状态（✅/🛠️/⚠️/❌）与路径；`GET /env/doctor`、`POST /env/repair`（后台自动修复缺失组件）接口；修复进度通过 SSE 实时刷新。
+- 测试：`internal/sysenv`、`internal/toolenv`（单飞/校验和/404/zip-slip/doctor）、executor 混合大小写 Path 与空环境原生工具用例、agent 工具名大小写用例、gateway 环境路由/SSE 与 UI 标记；`verify-windows.ps1` 新增 `/env/doctor` 与「doctor CLI（Path 混合大小写）」两项检查（共 30 项）。
+
 ## [v1.0.6] - 2026-12-27
 
 ### Fixed

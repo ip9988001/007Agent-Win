@@ -662,3 +662,33 @@ Remove-Item Env:GOOS,Env:GOARCH
 | Release | https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.6 （非 draft / 非 prerelease，`releases/latest` → v1.0.6；`007Agent-Win-Setup.exe` 61,531,257 B；`007Agent-Win-win64.zip` 61,235,289 B） |
 | 生产升级（2026-12-27 12:45） | `install\upgrade-rollback.ps1 -ServiceName super-agent -InstallDir X:\000777\sa007 -NewExe <v1.0.6 官方 exe> ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-124552`；新 exe 13,904,384 B / sha256 `896CF0AFFA102EEC14C30633B34D275A67418F6057C4E9D7BC47E1D1F3597B11`；服务 RUNNING；`GET /` 200（100,484 B，含 `view-tabs`/对话标记）；升级临时目录已删。 |
 
+## 阶段 17：环境自检 + 便携运行时自动补装（v1.0.7，2026-12-27）
+
+背景：用户在 007 执行 `"U:\AAAAAAA-DSH-DSH\2026最新工厂价格.xlsx"看看这里面有哪些产品` 时，35 轮工具调用全部报 `executor: Login Shell 环境缺失: 缺 PATH`，`steps=0`、`products.md` 未生成。根因是 Windows 服务环境键名 `Path` 与旧 `checkEnv` 的 `"PATH="` 区分大小写比较不匹配；模型因拿不到平台事实输出了 Linux 的 `/etc/profile` 建议。
+
+### 17.1 改动
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/sysenv/`（新） | 跨平台环境变量工具：`Lookup`（精确优先+大小写不敏感回退，多值时优先全大写）、`HasNonEmpty`、`Set/Unset/PrependPath`（Windows 去重、Unix 精确语义）、`DefaultPath`、`EnsureBasics`/`PrepareRuntimeEnv`/`EnsureProcessBasics`（PATH 默认兜底、Windows USERPROFILE 从 HOME/HOMEDRIVE 回退）、`ResolveExistingPath`（只读唯一大小写回退/歧义报错）、`NormalizeToolName`。 |
+| `internal/executor/executor.go` | 环境自检下移到 `runCmd` 外部进程分支（`native:` 之后）；`checkEnvSlice` 使用 `sysenv`（Windows 接受 `Path`/`path`/`USERPROFILE` 任意大小写，用户目录允许 HOME 兜底）；`childEnv()` 注入基础兜底 + managed 工具目录；`ToolEnv`/`OnEnvEvent` 字段；外部命令前调用 `toolenv.ComponentForArgv` + `Ensure`，缺运行时自动补装后继续执行，失败返回结构化「环境缺失」结果并记账。 |
+| `internal/toolenv/`（新） | 便携运行时管理器 + doctor：allowlist 清单（Git Bash PortableGit 2.56.1 / Python 3.11.2 embeddable zip / Node 22.23.4 win-x64 zip，官方 URL + 固定 SHA-256）、下载/校验/解压或静默安装/验活/落盘/rename 重试、single-flight、30s 失败冷却、进度 `Event`；`Doctor()` 真实探测；`Report`/`Check` 结构化结果。 |
+| `internal/winenv/` | Windows/Unix 新增 `ArgvRuntimeKind(argv)`（大小写不敏感的运行时识别：bash/python/node/ps1）。 |
+| `internal/agent/agent.go` | `parseAction` 规范化 action / tool_id / category / subcategory 为小写（模型写大写也能接手）。 |
+| `internal/subagent/` | `IsToolName` / `runTool` 大小写不敏感。 |
+| `internal/nativetools/nativetools.go` | `read/edit/ls/grep` 对已存在路径使用 `sysenv.ResolveExistingPath`（唯一大小写变体回退，歧义报错）。 |
+| `internal/gateway/gateway.go` | `EnvView` 接口 + `SetEnvView`；`GET /env/doctor`、`POST /env/repair`；`PublishEnvEvent`（SSE `type=env`）。 |
+| `cmd/super-agent/` | `env_wire.go`（envView 适配、后台修复、进度广播）、`doctor_cmd.go`（`doctor [--fix] [--json] [--data-dir]`）、`oneshot.go` 子命令大小写不敏感分发、`main.go` 接线（启动基础环境兜底、`<dataDir>/tools` 管理器、启动 doctor 日志、SSE 进度）。 |
+| `internal/gateway/ui.html` | 侧栏「环境自检」入口 + 弹窗（逐项状态/详情/路径、重新检测、自动修复缺失组件），SSE `type=env` 实时刷新进度。 |
+| `verify-windows.ps1` | 新增 2 项：`GET /env/doctor → 200（exec-probe/native-probe 正常）`、`doctor CLI（Path 混合大小写）→ exit 0 / exec-probe 正常`（temp .cmd 构造 `set "PATH=" & set "Path=..."` 服务同构环境）。 |
+
+### 17.2 验收（本地 + 真实自动补装）
+
+- `go build ./...`、`go vet ./...`、`GOOS=linux go build ./...`、`go test ./... -count=1`：全过。
+- `verify-windows.ps1`：**30 PASS / 0 FAIL**，`[VERIFY RESULT] PASS`；doctor CLI 检查回显 `exit=0 env=PATH 存在（键名 Path，2 个目录） exec=ok`。
+- 真实自动补装测试（临时 data 目录 + 仅 `Path=C:\Windows\System32;C:\Windows` 环境 + 代理）：`doctor --fix` 56 秒内自动补装 Git Bash / Python / Node，`summary=正常 4 · 已修复 3 · 缺失 0 · 错误 0 ok=True`；三个运行时 --version 全通过；managed Python 读 `U:\AAAAAAA-DSH-DSH\2026最新工厂价格.xlsx` 成功（17 个 zip 条目，`xl/worksheets/sheet1.xml`）；临时目录已清理。
+- 首次实测发现并修复：Python 官方安装器在已装同版本机器上 `WixBundleInstalled=1` 直接 no-op → 改用官方 embeddable zip；Node 在 staging 运行 `node.exe --version` 后 rename 遇 `Access is denied` → 改为先落盘再验活 + rename 重试。
+
+### 17.3 发布与生产升级
+- 待打 tag `v1.0.7` / Release / 生产升级（记录随后补）。
+

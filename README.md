@@ -212,6 +212,14 @@ WebUI 左侧会话列表对齐 DSH 的工作区视图：
 
 用户原话优先读 `artifacts/<taskID>/original.txt`（任务书改写前原文）；旧会话没有该文件时从任务书的 `【原话】` 段回退解析。
 
+## 环境自检与自动补装（v1.0.7）
+
+- **环境变量大小写无关**：Windows 的 `Path` / `PATH` / `path` 都能正确识别；Unix 下也会回退查找并给子进程补规范大写 `PATH`；PATH 真缺失时用系统默认路径兜底，Windows `USERPROFILE` 缺失时可由 `HOME` / `HOMEDRIVE+HOMEPATH` 回退。
+- **原生工具保底**：环境自检只挡真正要起外部进程的命令；进程内 `read/ls/edit/find/grep` 不依赖 shell，外部环境再异常也能用。
+- **`super-agent doctor`**：真实能力探测（子进程 `echo`、原生 `ls`、工作区可写、Git Bash / Python / Node），支持 `--json`、`--fix`；守护进程启动时自动跑一次并写日志。WebUI 侧栏「环境自检」可查看状态并一键自动修复。
+- **缺运行时自动补装**：执行 `.sh` / `.py` / `.js` 或 bash/python/node 命令时若缺运行时，自动从固定 allowlist 下载官方便携版（Git Bash / Python / Node）到 `<DataDir>\tools\<组件>\<版本>`，校验 SHA-256、验活 `--version` 后立即继续执行原命令；不改系统 PATH、不需要管理员。并发只下载一份，失败有冷却与中文提示（代理/手动放置目录）。
+- **接口**：`GET /env/doctor` 返回自检报告；`POST /env/repair` 后台自动补装缺失组件；SSE `/events` 新增 `type=env` 进度事件。
+
 ## 仓库结构
 
 ```
