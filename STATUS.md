@@ -652,5 +652,13 @@ Remove-Item Env:GOOS,Env:GOARCH
 - 测试：`internal/subagent` 新增歧义用例，`go test ./internal/subagent -count=30` 全过；e2e 5 连跑全过。
 
 ### 16.1 发布与生产升级
-- 待打 tag `v1.0.6` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `fd1b25d` fix(subagent) / `c50e335` test(executor): 孙进程超时由 20s 调到 29s（windows-latest CI 满载时 20s 档偶发 pid 未写出；非功能改动） |
+| 说明 | v1.0.5 文档提交 `6bd9299` 的 main CI 偶发失败于 `TestGroupMembersResolveTargetAndToolEvents`（旧短 id 冲突），已在 v1.0.6 修复；v1.0.6 tag CI 首跑又偶发 `TestTimeoutKillsGrandchildren`，已提高测试超时并 rerun 通过。 |
+| main CI | `fd1b25d` run `52058070013` success；`c50e335` run `52058518179` success |
+| tag CI | `52058076887` 首跑 windows 偶发失败 → rerun success（v1.0.6） |
+| Release | https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.6 （非 draft / 非 prerelease，`releases/latest` → v1.0.6；`007Agent-Win-Setup.exe` 61,531,257 B；`007Agent-Win-win64.zip` 61,235,289 B） |
+| 生产升级（2026-12-27 12:45） | `install\upgrade-rollback.ps1 -ServiceName super-agent -InstallDir X:\000777\sa007 -NewExe <v1.0.6 官方 exe> ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-124552`；新 exe 13,904,384 B / sha256 `896CF0AFFA102EEC14C30633B34D275A67418F6057C4E9D7BC47E1D1F3597B11`；服务 RUNNING；`GET /` 200（100,484 B，含 `view-tabs`/对话标记）；升级临时目录已删。 |
 
