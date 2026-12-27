@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -94,8 +95,14 @@ func TestSubagentE2EWithMockLLM(t *testing.T) {
 				return answer("child done"), 12, 6, nil
 			}
 		}
-		// 主智能体：只有初始 root 任务脚本化创建两个子任务 + list_agents；
-		// 结算唤醒任务（grp-*）只按通知内容应答，不再创建子任务。
+		// 主智能体：结算通知只要出现在任意一轮 tail 里（steer 注入）就算父收到；
+		// 初始 root 任务仍按脚本创建两个子任务 + list_agents，唤醒任务直接应答通知。
+		hasBg := strings.Contains(tail, "Background subagent")
+		if hasBg {
+			mu.Lock()
+			mainTails = append(mainTails, tail)
+			mu.Unlock()
+		}
 		if taskID == "e2e-main" {
 			switch n {
 			case 1:
@@ -109,10 +116,7 @@ func TestSubagentE2EWithMockLLM(t *testing.T) {
 		if strings.Contains(tail, "群聊发言") {
 			return answer("主智能体：收到群聊发言"), 20, 8, nil
 		}
-		if strings.Contains(tail, "Background subagent") {
-			mu.Lock()
-			mainTails = append(mainTails, tail)
-			mu.Unlock()
+		if hasBg {
 			return answer("主智能体：已收到结算通知"), 20, 8, nil
 		}
 		return answer("ok"), 10, 5, nil
@@ -190,13 +194,35 @@ func TestSubagentE2EWithMockLLM(t *testing.T) {
 	}
 
 	// 2) 父收到结算通知（模型尾巴里出现 Background subagent … + closing message）。
-	eventuallyT(t, "parent receives settlement notices", 8*time.Second, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		joined := strings.Join(mainTails, "\n")
-		return strings.Contains(joined, "A完成") && strings.Contains(joined, "B完成") &&
-			strings.Contains(joined, "finished and will do no further work unless you send it more")
-	})
+	{
+		deadline := time.Now().Add(8 * time.Second)
+		okNotice := false
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			joinedNow := strings.Join(mainTails, "\n")
+			mu.Unlock()
+			if strings.Contains(joinedNow, "A完成") && strings.Contains(joinedNow, "B完成") &&
+				strings.Contains(joinedNow, "finished and will do no further work unless you send it more") {
+				okNotice = true
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !okNotice {
+			mu.Lock()
+			joinedNow := strings.Join(mainTails, "\n")
+			mu.Unlock()
+			var sb strings.Builder
+			sb.WriteString("mainTails(" + fmt.Sprint(len(mainTails)) + ")=" + joinedNow + "\n")
+			for _, r := range rt.mgr.Store().Descendants("e2e-main") {
+				sb.WriteString(fmt.Sprintf("child %s label=%s stop=%s output=%q\n", r.ChildID, r.Label, r.StopReason, r.LastOutput))
+			}
+			for _, ev := range rt.mgr.GroupDetail("e2e-main", 500).Events {
+				sb.WriteString(fmt.Sprintf("ev kind=%s member=%s text=%q\n", ev.Kind, ev.MemberLabel, trunc(ev.Text, 120)))
+			}
+			t.Fatalf("timeout waiting for parent receives settlement notices:\n%s", sb.String())
+		}
+	}
 	mu.Lock()
 	joined := strings.Join(mainTails, "\n")
 	mu.Unlock()
@@ -318,6 +344,14 @@ func TestActiveMainCloseRejectsPush(t *testing.T) {
 	if left := am.take(); len(left) != 0 {
 		t.Fatalf("late message must not be queued: %v", left)
 	}
+}
+
+func trunc(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }
 
 func eventuallyT(t *testing.T, what string, timeout time.Duration, cond func() bool) {
