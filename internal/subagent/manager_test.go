@@ -124,7 +124,7 @@ func TestSpawnDepthAndList(t *testing.T) {
 	h := newHarness(t, 1, 8, nil)
 	// 主智能体调 subagent 工具：创建 1 层子智能体。
 	out, code, handled := h.mgr.HandleTool(context.Background(), "main-1", "subagent", []string{"调研", "查一下资料"})
-	if !handled || code != 0 || !strings.HasPrefix(out, "started subagent sub-") {
+	if !handled || code != 0 || !strings.HasPrefix(out, "started subagent ") || len(strings.TrimPrefix(out, "started subagent ")) < 8 {
 		t.Fatalf("subagent tool: handled=%v code=%d out=%q", handled, code, out)
 	}
 	childID := strings.TrimPrefix(out, "started subagent ")
@@ -496,6 +496,32 @@ func TestGroupMembersResolveTargetAndToolEvents(t *testing.T) {
 	detail := h.mgr.GroupDetail("main-1", 100)
 	if detail.SessionKey != "sess-main" || len(detail.Members) != 4 {
 		t.Fatalf("detail meta: %+v", detail)
+	}
+}
+
+// TestResolveTargetAmbiguousShortIDRejected：两个成员短 id 前缀相撞时，
+// @短前缀 必须报歧义（中文提示、不发送），不能随便挑第一个。
+func TestResolveTargetAmbiguousShortIDRejected(t *testing.T) {
+	h := newHarness(t, 1, 8, nil)
+	now := time.Now().UTC()
+	for i, id := range []string{"sub-aa111111", "sub-aa222222"} {
+		rec := TaskRecord{
+			ChildID: id, ParentTaskID: "main-1", RootTaskID: "main-1",
+			SessionKey: "subagent:" + id, Mode: ModeContinuable, Provider: ProviderSpawn,
+			Label: "member-" + string(rune('A'+i)), Status: StatusInactive,
+			CreatedAt: now, UpdatedAt: now, StopReason: StopCompleted, CompletedAt: now,
+		}
+		if err := h.store.SaveTask(rec); err != nil {
+			t.Fatalf("SaveTask: %v", err)
+		}
+	}
+	if _, _, err := h.mgr.ResolveTarget("main-1", "@sub-aa 你好"); err == nil || !strings.Contains(err.Error(), "匹配到多个子智能体") {
+		t.Fatalf("ambiguous short id should be rejected with Chinese hint, got %v", err)
+	}
+	// 完整 id 仍可唯一命中。
+	tg, rest, err := h.mgr.ResolveTarget("main-1", "@sub-aa111111 你好")
+	if err != nil || tg.ID != "sub-aa111111" || rest != "你好" {
+		t.Fatalf("full id resolve: tg=%+v rest=%q err=%v", tg, rest, err)
 	}
 }
 

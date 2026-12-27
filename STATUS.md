@@ -645,3 +645,12 @@ Remove-Item Env:GOOS,Env:GOARCH
 | Release | run `52056954179` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.5 （非 draft / 非 prerelease，`releases/latest` → v1.0.5；`007Agent-Win-Setup.exe` 61,530,664 B；`007Agent-Win-win64.zip` 61,233,041 B） |
 | 生产升级（2026-12-27 12:33） | `install\upgrade-rollback.ps1 -ServiceName super-agent -InstallDir X:\000777\sa007 -NewExe <v1.0.5 官方 exe> ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-123308`；新 exe 13,901,312 B / sha256 `139CB23B36471290A051C8AE4216CCCD1544B901B176F732CF4C27DE638EC5C2`；服务 RUNNING、6262 监听；`GET /` 200（100,484 B，含 `view-tabs` / `data-vtab="chat"` / `data-vtab="traj"` / `cleanUserText` / `AGENT-协作区` 标记）、`GET /sessions` 200；日志 `watchdog 105/105/0`、`registry probe 71/71/0`、`subagent ready: maxDepth=1 maxActive=8`；升级临时目录已删。 |
 
+## 阶段 16：子智能体短 id 冲突修复 + `@` 歧义提示（v1.0.6，2026-12-27）
+
+- 背景：main CI 的 `TestGroupMembersResolveTargetAndToolEvents` 偶发失败——旧 child id 为 `sub-` + 8 hex，`@<id前6位>` 只有 2 位 hex（256 种），多子智能体时短前缀撞车，`ResolveTarget` 取第一个匹配可能 @ 错人。
+- 修复：`Manager` 默认 child id 改为 12 位随机 hex（`@` 前 6 位 = 24 bit）；`ResolveTarget` 维护 key→唯一成员映射与 `keyAmbig`，命中歧义前缀返回中文提示「匹配到多个子智能体…请用完整 id 或 @label，未发送」；完整 id/唯一 label 正常解析；e2e mock 去掉 `sub-` 前缀依赖。
+- 测试：`internal/subagent` 新增歧义用例，`go test ./internal/subagent -count=30` 全过；e2e 5 连跑全过。
+
+### 16.1 发布与生产升级
+- 待打 tag `v1.0.6` / Release / 生产升级（记录随后补）。
+

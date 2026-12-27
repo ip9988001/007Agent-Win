@@ -2,6 +2,13 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.6] - 2026-12-27
+
+### Fixed
+- 子智能体 child id 改为 12 位随机 hex（原 `sub-` + 8 hex 的「id 前 6 位」只有 2 位 hex，256 种取值，多子智能体时 `@<id前6位>` 撞车概率高）；新格式 `@` 前 6 位为 24 bit。
+- 协作群 `@` 解析：短 id / 任意候选 key 同时指向多个成员时返回中文歧义提示「匹配到多个子智能体「@…」，请用完整 id 或 @label，未发送」，不再静默挑第一个导致 @ 错人；完整 id / 唯一 label 仍可正常命中。
+- 测试：`internal/subagent` 新增 `TestResolveTargetAmbiguousShortIDRejected`；e2e mock 不再依赖 `sub-` 前缀识别子任务。
+
 ## [v1.0.5] - 2026-12-27
 
 ### Added

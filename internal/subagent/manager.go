@@ -142,7 +142,8 @@ func NewManager(cfg Config) (*Manager, error) {
 		cfg.Now = time.Now
 	}
 	if cfg.IDGen == nil {
-		cfg.IDGen = func() string { return "sub-" + randHex(4) }
+		// 12 位 hex：@<id 前 6 位> 是 24 bit，多个子智能体同名短 id 冲突概率极低。
+		cfg.IDGen = func() string { return randHex(6) }
 	}
 	store, err := OpenStore(cfg.DataDir)
 	if err != nil {
@@ -1308,7 +1309,10 @@ func (m *Manager) ResolveTarget(rootID, text string) (target GroupMember, rest s
 	for _, mb := range members {
 		labelCount[mb.Label]++
 	}
-	var cands []cand
+	// 同一个 key 指向多个不同成员时记为歧义（例如旧格式子 id 的短前缀撞车），
+	// 不能随便挑第一个，否则会 @ 错人。
+	keyMember := map[string]GroupMember{}
+	keyAmbig := map[string]bool{}
 	for _, mb := range members {
 		keys := map[string]bool{}
 		if labelCount[mb.Label] == 1 {
@@ -1322,10 +1326,23 @@ func (m *Manager) ResolveTarget(rootID, text string) (target GroupMember, rest s
 		}
 		keys[mb.ID] = true
 		for k := range keys {
-			if strings.TrimSpace(k) != "" {
-				cands = append(cands, cand{key: k, member: mb})
+			k = strings.TrimSpace(k)
+			if k == "" {
+				continue
 			}
+			if prev, ok := keyMember[k]; ok && prev.ID != mb.ID {
+				keyAmbig[k] = true
+				continue
+			}
+			keyMember[k] = mb
 		}
+	}
+	var cands []cand
+	for k, mb := range keyMember {
+		if keyAmbig[k] {
+			continue
+		}
+		cands = append(cands, cand{key: k, member: mb})
 	}
 	sort.SliceStable(cands, func(i, j int) bool { return len([]rune(cands[i].key)) > len([]rune(cands[j].key)) })
 
@@ -1372,6 +1389,13 @@ func (m *Manager) ResolveTarget(rootID, text string) (target GroupMember, rest s
 					break
 				}
 				tok += string(r)
+			}
+		}
+		// 命中歧义 key（多个成员同短 id/前缀）→ 提示换用完整 id 或 label。
+		lowTok := strings.ToLower(strings.TrimSpace(tok))
+		for k := range keyAmbig {
+			if strings.ToLower(k) == lowTok {
+				return GroupMember{}, "", fmt.Errorf("匹配到多个子智能体「@%s」，请用完整 id 或 @label，未发送", tok)
 			}
 		}
 		return GroupMember{}, "", fmt.Errorf("找不到子智能体「@%s」，未发送", tok)

@@ -72,7 +72,8 @@ func TestSubagentE2EWithMockLLM(t *testing.T) {
 		n := callCounts[taskID]
 		mu.Unlock()
 
-		if strings.HasPrefix(taskID, "sub-") {
+		// 子智能体任务：不是初始 root 任务，也不是结算/群聊唤醒的 grp-* 主任务。
+		if taskID != "e2e-main" && !strings.HasPrefix(taskID, "grp-") {
 			if strings.Contains(tail, "长任务") && n == 1 {
 				select {
 				case childBlocked <- struct{}{}:
