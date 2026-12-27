@@ -735,5 +735,12 @@ Remove-Item Env:GOOS,Env:GOARCH
 - `go build ./...`、`go vet ./...`、`GOOS=linux go build ./...`、`go test ./... -count=1` 全过；两个内嵌 `<script>` `node --check` 通过；`verify-windows.ps1` 31 PASS / 0 FAIL。
 
 ### 19.3 发布与生产升级
-- 待打 tag `v1.0.9` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `fe3f79f` feat(ui): session status dots (unread/read/error/running) and welcome page (stage 19) |
+| main CI | run `52074253484` success |
+| tag CI | v1.0.9 run `52074259211` 首跑 windows 偶发 `TestMergeKeepsAppendedText`（既有测试 receipt 时序抖动）→ rerun success |
+| Release | run `52074259347` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.9 （非 draft / 非 prerelease，`releases/latest` → v1.0.9；`007Agent-Win-Setup.exe` 61,665,294 B；`007Agent-Win-win64.zip` 61,369,081 B） |
+| 生产升级（2026-12-27 15:26） | `install\upgrade-rollback.ps1 ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-152607`；新 exe 14,111,232 B / sha256 `689821DBE0757CF91D40CD7D6BD624F4B5A04A677355480812B1833C5B198CC4`；服务 RUNNING；`GET /` 200（111,852 B，含 `sessDot` / `welcomeHtml` / `007已准备` / `dot.running` 标记）；`GET /sessions` 200 且带 `unread`/`running` 字段；`GET /env/doctor` 仍 `ok=true 正常 7 · 已修复 0 · 缺失 0 · 错误 0`；升级临时目录已删。 |
 
