@@ -707,5 +707,13 @@ Remove-Item Env:GOOS,Env:GOARCH
 - 测试：`internal/gateway/ui_group_test.go` 增加主题标记断言；两个内嵌 `<script>` 均通过 `node --check`。
 
 ### 18.1 发布与生产升级
-- 待打 tag `v1.0.8` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `256aa81` feat(ui): add top-right light-off toggle with full-black theme (stage 18) |
+| main CI | run `52070208628` success |
+| tag CI | run `52070216216` success（v1.0.8） |
+| Release | run `52070216275` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.8 （非 draft / 非 prerelease，`releases/latest` → v1.0.8；`007Agent-Win-Setup.exe` 61,651,192 B；`007Agent-Win-win64.zip` 61,352,253 B） |
+| 生产升级（2026-12-27 14:44） | `install\upgrade-rollback.ps1 ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-144421`；新 exe 14,094,336 B / sha256 `DBDF6F7DA03255926FAAE51CF8C98BA6F2AEFFB8FA225178F734E93DEB5A323E`；服务 RUNNING；`GET /` 200（105,821 B，含 `btnTheme` / `theme-black` / `toggleTheme` / `关灯（全黑背景）`）、`GET /env/doctor` 仍为 `ok=true 正常 7 · 已修复 0 · 缺失 0 · 错误 0`；升级临时目录已删，旧回滚包自动清理到保留最近 5 份。 |
+| 本地验收 | `go build ./...`、`go vet ./...`、`GOOS=linux go build ./...`、`go test ./... -count=1` 全过；两个内嵌 `<script>` 均通过 `node --check`；`verify-windows.ps1` 30 PASS / 0 FAIL。 |
 
