@@ -523,6 +523,8 @@
 
   /* —— 工具配置箱（阶段 21）—— */
   #toolboxPanel .panel{width:min(1040px,97vw)}
+  #toolboxPanel .pf{flex-wrap:wrap}
+  #toolboxPanel .pf .hint{flex:1 1 320px;min-width:220px}
   .tbx-item{display:flex;gap:10px;align-items:flex-start;padding:8px 4px;border-bottom:1px dashed var(--border-soft)}
   .tbx-main{flex:1;min-width:0}
   .tbx-title{font-size:13px;font-weight:600;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -539,6 +541,9 @@
   .tbx-badge.downloaded{color:#b45309;border-color:#fde68a;background:#fffbeb}
   html.theme-black .tbx-badge.downloaded{color:#fbbf24;border-color:#78350f;background:#1c1406}
   .tbx-desc{font-size:11.5px;color:var(--text-muted);margin-top:2px}
+  .tbx-facts{margin-top:4px;display:grid;gap:2px}
+  .tbx-facts>div{font-size:11.5px;line-height:1.55;color:var(--text-muted)}
+  .tbx-k{display:inline-block;min-width:40px;font-weight:600;color:var(--text-soft);margin-right:4px}
   .tbx-path{font-size:11px;color:var(--text-soft);margin-top:2px;word-break:break-all;font-family:var(--mono)}
   .tbx-act{flex:0 0 auto;display:flex;flex-direction:column;gap:4px;align-items:flex-end}
   .tbx-act button{font-size:11.5px;padding:3px 9px;border-radius:7px}
@@ -633,8 +638,9 @@
     <div class="tabs" id="tbxCats"></div>
     <div class="pbody" id="tbxBody"><div class="hint">加载中…</div></div>
     <div class="pf">
-      <span class="hint" id="tbxFootHint">检测 Release 备份的 36 个推荐工具（纯本地脚本，不调模型）</span><div class="sp"></div>
+      <span class="hint" id="tbxFootHint">检测 Release 备份的 36 个推荐工具（纯本地脚本，不调模型）；也可运行安装目录的 install-all-tools.bat，一次 UAC 全装全部工具</span><div class="sp"></div>
       <button id="btnTbxInstallAll">一键补齐缺失（便携工具）</button>
+      <button id="btnTbxInstallAllFull" title="包含 VS Build Tools / Windows SDK / WDK 等安装器，体积大、耗时长，需要管理员权限">一键安装全部（含安装器）</button>
       <button class="primary" id="btnTbxRefresh">重新检测</button>
     </div>
   </div>
@@ -2059,22 +2065,37 @@ function renderToolbox(){
     const badgeCls = st==="ok_bundled" ? "bundled" : st;
     const kindTag = it.kind==="installer" ? '<span class="tbx-badge">安装器</span>' : (it.kind==="library" ? '<span class="tbx-badge">库/源码</span>' : (it.kind==="suite" ? '<span class="tbx-badge">套件</span>' : ""));
     let act = "";
-    if(st==="missing" || st==="broken") act = `<button data-tbx-install="${esc(it.id)}" ${installing?"disabled":""}>${it.kind==="installer"?"下载安装包":"下载安装"}</button>`;
-    else if(st==="downloaded") act = `<span class="hint">已下载安装包</span>`;
+    if(st==="missing" || st==="broken"){
+      if(it.kind==="installer"){
+        act = `<button data-tbx-install="${esc(it.id)}" ${installing?"disabled":""}>下载并安装</button><button data-tbx-dlonly="${esc(it.id)}" ${installing?"disabled":""}>仅下载</button>`;
+      } else {
+        act = `<button data-tbx-install="${esc(it.id)}" ${installing?"disabled":""}>下载安装</button>`;
+      }
+    } else if(st==="downloaded"){
+      act = `<button data-tbx-install="${esc(it.id)}" ${installing?"disabled":""}>安装</button>`;
+    }
     const meta = (it.path || it.detail || "") + (it.path && it.detail ? " · " + it.detail : "");
     return `<div class="tbx-item" data-tbx-id="${esc(it.id)}">
       <div class="tbx-main">
         <div class="tbx-title">${esc(it.title)} <span class="tbx-badge ${esc(badgeCls)}">${esc(tbxStatusLabel(it))}</span> ${kindTag}</div>
-        <div class="tbx-desc">${esc(it.desc||"")}</div>
+        <div class="tbx-facts">
+          <div><span class="tbx-k">是什么</span>${esc(it.what||it.desc||"")}</div>
+          <div><span class="tbx-k">功能</span>${esc(it.functions||"")}</div>
+          <div><span class="tbx-k">用途</span>${esc(it.usage||"")}</div>
+        </div>
         <div class="tbx-path">${esc(meta)}</div>
       </div>
       <div class="tbx-act">${act}</div>
     </div>`;
   }).join("") || '<div class="hint">该分类下没有工具</div>';
-  $("tbxBody").querySelectorAll("[data-tbx-install]").forEach(b=>b.onclick=()=>installToolboxItem(b.dataset.tbxInstall));
-  const canAll = !installing && (rep.items||[]).some(it=>(it.status==="missing"||it.status==="broken") && it.kind!=="installer");
-  $("btnTbxInstallAll").disabled = !canAll;
+  $("tbxBody").querySelectorAll("[data-tbx-install]").forEach(b=>b.onclick=()=>installToolboxItem(b.dataset.tbxInstall, false));
+  $("tbxBody").querySelectorAll("[data-tbx-dlonly]").forEach(b=>b.onclick=()=>installToolboxItem(b.dataset.tbxDlonly, true));
+  const canMissing = !installing && (rep.items||[]).some(it=>(it.status==="missing"||it.status==="broken") && it.kind!=="installer");
+  const canAllFull = !installing && (rep.items||[]).some(it=>it.status!=="ok" && it.status!=="ok_bundled" && it.status!=="library");
+  $("btnTbxInstallAll").disabled = !canMissing;
   $("btnTbxInstallAll").textContent = installing ? "安装中…" : "一键补齐缺失（便携工具）";
+  $("btnTbxInstallAllFull").disabled = !canAllFull;
+  $("btnTbxInstallAllFull").textContent = installing ? "安装中…" : "一键安装全部（含安装器）";
 }
 async function loadToolbox(){
   try{
@@ -2087,15 +2108,16 @@ async function loadToolbox(){
 async function openToolbox(){
   S.toolbox = {cat:"全部", report:S.toolbox && S.toolbox.report};
   $("toolboxPanel").classList.add("open");
-  $("tbxFootHint").textContent = "检测 Release 备份的 36 个推荐工具（纯本地脚本，不调模型）";
+  $("tbxFootHint").textContent = "检测 Release 备份的 36 个推荐工具（纯本地脚本，不调模型）；也可运行安装目录的 install-all-tools.bat，一次 UAC 全装全部工具";
   await loadToolbox();
 }
-async function installToolboxItem(id){
+async function installToolboxItem(id, downloadOnly){
   try{
-    const r = await fetch("/toolbox/install", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ids:[id]})});
+    const payload = downloadOnly ? {ids:[id], download_only:true} : {ids:[id]};
+    const r = await fetch("/toolbox/install", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
     const j = await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(j.error || ("HTTP " + r.status));
-    $("tbxFootHint").textContent = "已开始下载安装，请稍候…";
+    $("tbxFootHint").textContent = downloadOnly ? "已开始下载安装包，请稍候…" : "已开始下载安装，请稍候…";
     await loadToolbox();
   }catch(e){ $("tbxFootHint").textContent = "启动安装失败：" + e.message; }
 }
@@ -2104,9 +2126,18 @@ async function installToolboxMissing(){
     const r = await fetch("/toolbox/install", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({all_missing:true})});
     const j = await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(j.error || ("HTTP " + r.status));
-    $("tbxFootHint").textContent = "已开始补齐缺失的便携工具（安装器类请单项下载）…";
+    $("tbxFootHint").textContent = "已开始补齐缺失的便携工具（安装器类请单项下载/安装或使用一键安装全部）…";
     await loadToolbox();
   }catch(e){ $("tbxFootHint").textContent = "启动补齐失败：" + e.message; }
+}
+async function installToolboxAll(){
+  try{
+    const r = await fetch("/toolbox/install", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({all:true})});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    $("tbxFootHint").textContent = "已开始一键安装全部工具（含安装器，可能需要较长时间）…";
+    await loadToolbox();
+  }catch(e){ $("tbxFootHint").textContent = "启动一键安装失败：" + e.message; }
 }
 
 function openSettings(){ $("settingsPanel").classList.add("open"); loadTab(curTab); }
@@ -2185,6 +2216,7 @@ $("btnToolbox").onclick = openToolbox;
 $("btnCloseToolbox").onclick = ()=> $("toolboxPanel").classList.remove("open");
 $("btnTbxRefresh").onclick = ()=> loadToolbox();
 $("btnTbxInstallAll").onclick = ()=> installToolboxMissing();
+$("btnTbxInstallAllFull").onclick = ()=> installToolboxAll();
 $("btnCloseSettings").onclick = ()=> $("settingsPanel").classList.remove("open");
 document.querySelectorAll(".tab").forEach(el=> el.onclick = ()=> loadTab(el.dataset.tab));
 $("btnSaveSettings").onclick = saveSettings;

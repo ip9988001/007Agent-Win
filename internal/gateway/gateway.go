@@ -160,11 +160,20 @@ type SubagentView interface {
 
 // ToolboxView 是「工具配置箱」视图（阶段 21，main 启动时接 toolbox 适配器）：
 // 检测 Release 备份的 36 个推荐工具是否已部署/可调用，并按需下载补装。
+// ToolboxInstallRequest 是 POST /toolbox/install 的请求体。
+type ToolboxInstallRequest struct {
+	IDs          []string `json:"ids"`
+	AllMissing   bool     `json:"all_missing"`
+	All          bool     `json:"all"`
+	DownloadOnly bool     `json:"download_only"`
+}
+
 type ToolboxView interface {
 	// Check 返回 36 项检测报告（GET /toolbox/check）。
 	Check() any
-	// Install 启动后台安装：ids 指定工具；allMissing=true 补齐缺失的便携/库类工具。
-	Install(ids []string, allMissing bool) error
+	// Install 启动后台安装：ids 指定工具；allMissing 补齐缺失的便携/库类工具；
+	// all 一键安装全部（含安装器类静默安装）；downloadOnly 只下载安装包。
+	Install(req ToolboxInstallRequest) error
 }
 
 // EnvView 是环境自检 / 自动修复视图（阶段 17，main 启动时接 toolenv 适配器）。
@@ -1335,28 +1344,25 @@ func (g *Gateway) serveToolboxCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 // serveToolboxInstall 启动下载/部署任务（POST /toolbox/install）：
-// body {"ids":["re-ghidra"],"all_missing":false}。
+// body {"ids":["re-ghidra"],"all_missing":false,"all":false,"download_only":false}。
 func (g *Gateway) serveToolboxInstall(w http.ResponseWriter, r *http.Request) {
 	if g.toolbox == nil {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	var body struct {
-		IDs        []string `json:"ids"`
-		AllMissing bool     `json:"all_missing"`
-	}
+	var body ToolboxInstallRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "请求 JSON 无效"})
 		return
 	}
-	if len(body.IDs) == 0 && !body.AllMissing {
+	if len(body.IDs) == 0 && !body.AllMissing && !body.All {
 		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "请选择要安装的工具，或使用一键补齐"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "请选择要安装的工具，或使用一键补齐 / 一键安装全部"})
 		return
 	}
-	if err := g.toolbox.Install(body.IDs, body.AllMissing); err != nil {
+	if err := g.toolbox.Install(body); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
 		return

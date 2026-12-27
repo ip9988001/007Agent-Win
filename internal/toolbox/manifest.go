@@ -29,7 +29,10 @@ type Item struct {
 	Name         string   `json:"name"`
 	Title        string   `json:"title"`
 	Desc         string   `json:"desc"`
-	Kind         string   `json:"kind"` // portable | library | installer | suite
+	What         string   `json:"what"`      // 是什么工具（一句话定位）
+	Functions    string   `json:"functions"` // 有什么功能
+	Usage        string   `json:"usage"`     // 用来干嘛 / 典型用途
+	Kind         string   `json:"kind"`      // portable | library | installer | suite
 	ReleaseTag   string   `json:"release_tag"`
 	Asset        string   `json:"asset"`
 	Original     string   `json:"original"`
@@ -50,6 +53,9 @@ type ItemStatus struct {
 	Name       string `json:"name"`
 	Title      string `json:"title"`
 	Desc       string `json:"desc"`
+	What       string `json:"what"`
+	Functions  string `json:"functions"`
+	Usage      string `json:"usage"`
 	Kind       string `json:"kind"`
 	ReleaseTag string `json:"release_tag"`
 	Asset      string `json:"asset"`
@@ -100,7 +106,10 @@ type Event struct {
 type InstallOptions struct {
 	IDs        []string
 	AllMissing bool // 补齐所有缺失/损坏的便携与库工具（不含安装器类）
-	Progress   func(Event)
+	All        bool // 一键安装全部缺失/损坏/待安装的工具（含安装器类的静默安装；需要管理员）
+	// DownloadOnly 只下载安装包（针对安装器类；非安装器类仍正常部署）。
+	DownloadOnly bool
+	Progress     func(Event)
 }
 
 // InstallResult 汇总一次安装任务。

@@ -599,6 +599,14 @@ try {
     Write-Warn2 "未注册服务（-SkipService）：未做 $webUrl 就绪探测。手动启动示例：$InstallDir\bin\super-agent.exe --data-dir `"$DataDir`" --listen 127.0.0.1:6262"
   }
 
+  # 阶段 22：把「一键下载安装部署全部推荐工具」脚本（一次 UAC）复制到安装根目录。
+  foreach ($nm in @('install-all-tools.bat', 'install-all-tools.ps1')) {
+    $src = Join-Path $repoDir ('install\' + $nm)
+    if (Test-Path -LiteralPath $src) {
+      Copy-Item -LiteralPath $src -Destination (Join-Path $InstallDir $nm) -Force
+    }
+  }
+
   Write-Host ''
   Write-Host '============================================================'
   Write-Host ' 007 安装完成'

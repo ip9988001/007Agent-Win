@@ -796,3 +796,27 @@ Remove-Item Env:GOOS,Env:GOARCH
 | 线上下载实测 | 首次 `POST /toolbox/install {"ids":["re-innoextract"]}` 失败：日志显示服务未配置代理，直连 GitHub 超时。检查 `X:\000777\super-agent.env` 无代理项 → 追加 `HTTPS_PROXY=http://127.0.0.1:10808`、`HTTP_PROXY=http://127.0.0.1:10808`、`NO_PROXY=127.0.0.1,localhost,::1` 并重启服务 → 再次安装 200，约 2 秒后 `re-innoextract` 状态 `ok`（`X:\000777\sa007-data\tools_recommended\re\re-innoextract\innoextract.exe`，`可调用：innoextract 1.9`）；当前 `GET /toolbox/check`：`total=36 ok=3 missing=33`；doctor 仍 `ok=true 正常 7`。 |
 | 备注 | 代理只写入本机生产 env（未入库）；Release 代码已包含下载失败时提示配置 `HTTPS_PROXY/HTTP_PROXY` 的中文错误。 |
 
+## 阶段 22：36 项工具说明补全 + 一键全装脚本（一次 UAC）+ 单项/全部安装（v1.0.12，2026-12-27）
+
+### 22.1 改动
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/toolbox/manifest.json` | 36 项全部新增 `what`（是什么工具）、`functions`（有什么功能）、`usage`（用来干嘛/典型用途）中文说明；`manifest.go` 的 `Item`/`ItemStatus` 与 `baseStatus` 返回这些字段。 |
+| `internal/toolbox/manager.go` | `InstallOptions` 新增 `All`、`DownloadOnly`；`All` 选中所有未就绪项（含安装器类）；新增 `downloadInstallerOnly`、`installInstaller`、`installerSilentArgs`、`isRebootSuccessCode`（6 个安装器的静默参数与超时，安装后轮询检测 20 秒；3010/1641 视为成功）。 |
+| `internal/toolbox/elevate_windows.go` / `elevate_other.go`（新） | `IsElevated()`：Windows 用进程令牌 `Token.IsElevated()`，Unix 查 euid==0；安装器静默安装前校验管理员权限。 |
+| `cmd/super-agent/toolbox_cmd.go` | 手动参数解析支持 `--all`、`--download-only`、`--env-file`、`--yes` 与 id 混排；`--all` 未提权时中文报错提示用 `install-all-tools.bat`；`config.ApplyEnvFile` 应用 `--env-file`。 |
+| `internal/gateway/gateway.go` / `cmd/super-agent/toolbox_wire.go` | `ToolboxInstallRequest`（`ids` / `all_missing` / `all` / `download_only`）；`ToolboxView.Install(req)`；网关校验并 400 中文错误；适配器未提权且需要安装器时提前返回管理员提示；事件透传 `all`/`download_only`。 |
+| `internal/gateway/ui.html` | 每项显示「是什么 / 功能 / 用途」三行（`.tbx-facts`）；安装器 missing 显示「下载并安装」+「仅下载」，downloaded 显示「安装」；底部新增「一键安装全部（含安装器）」（`{all:true}`）；默认提示提及 `install-all-tools.bat`；`.pf` 支持换行。 |
+| `install/install-all-tools.bat` / `install/install-all-tools.ps1`（新） | 一键全装全部 36 个工具：bat 用 `net session` 判断未提权则 `Start-Process -Verb RunAs` 申请一次 UAC，再调用 ps1；ps1 自动定位 exe / 服务 `--data-dir` / env、调用 `toolbox install --all --yes`；`-CheckOnly` 仅检测。 |
+| `install.ps1` | 安装收尾把 `install-all-tools.bat` / `.ps1` 复制到 `<InstallDir>` 根目录（BOM 保留，AST 0 错误）。 |
+| 测试 | `toolbox_test.go`：36 项 `what/functions/usage` 非空、All 选择便携+安装器、DownloadOnly 用例；`ui_group_test.go`：阶段 22 标记；`verify-windows.ps1`：检测接口校验三字段非空、新增脚本存在与 ps1 可解析检查（共 34 项）。 |
+
+### 22.2 本地验收
+- `go build ./...`、`go vet ./...`、`GOOS=linux go build ./...`、`go test ./... -count=1` 全过；两个内嵌脚本 `node --check` 通过；`install.ps1` / `install-all-tools.ps1` AST 0 错误。
+- `verify-windows.ps1`：**34 PASS / 0 FAIL**（`[VERIFY RESULT] PASS`）。
+- 真机实测（Administrator，临时数据目录）：`toolbox install build-vs-buildtools --download-only` → 状态 `downloaded`；`toolbox install runtime-7zip` → 下载后静默 `/S` 安装成功，检测 `C:\Program Files\7-Zip\7z.exe` 为 `ok`（本机现有 7-Zip 25.01）；36 项说明字段全部非空；`install-all-tools.ps1 -CheckOnly` 可正常检测（输出 36 项）。
+
+### 22.3 发布与生产升级
+- 待打 tag `v1.0.12` / Release / 生产升级（记录随后补）。
+

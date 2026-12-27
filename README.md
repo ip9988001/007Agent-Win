@@ -245,9 +245,13 @@ WebUI 右上角齿轮按钮 `⚙` →「工具配置箱」（纯脚本功能，�
   - 已部署且可调用 / 随套件可用（如 SysinternalsSuite 内含的 Process Explorer / ProcDump / Process Monitor）/ 库或源码已部署 / 未安装 / 异常 / 安装包已下载。
   - 检测位置：007 管理目录 `<DataDir>\tools_recommended\<分类>\<id>`、系统已装目录/PATH（含 Ghidra、JDK25/21、7-Zip、VS Build Tools、Windows SDK/WDK、Cheat Engine、Sysinternals 等）、已有工具根目录。
   - 验活：能跑的跑版本命令（java/python/nasm/innoextract/gcc 等）；其余按文件存在 + PE 头（MZ）校验；库/源码检查部署目录非空。
+- 每个工具都明确标注「是什么 / 有什么功能 / 用途」三行说明（36 项全部内置）。
 - 缺失项可单项「下载安装」或「一键补齐缺失（便携工具）」：按 Release 资产下载并校 SHA-256 → 自动解压（zip / 7z / rar）→ 部署到 `<DataDir>\tools_recommended\<分类>\<id>` → 验活 → 注入 007 进程 PATH 可直接调用。
-- **安装器类**（JDK 21、7-Zip、Cheat Engine 7.7、VS Build Tools、Windows SDK、WDK 共 6 项）只下载并校验安装包到管理目录，提示需管理员/手动安装。
-- CLI（可脚本化）：`super-agent toolbox check [--json]`；`super-agent toolbox install <id...> [--missing] [--json]`。
+- **安装器类**（JDK 21、7-Zip、Cheat Engine 7.7、VS Build Tools、Windows SDK、WDK 共 6 项）：
+  - 单项可点「下载并安装」（静默安装，需要管理员/服务权限）或「仅下载」（只保存安装包，不需要管理员）；已下载后显示「安装」按钮。
+  - 底部「一键安装全部（含安装器）」会按顺序处理所有缺失项（含安装器静默安装；VS Build Tools / SDK / WDK 体积大、耗时较长）；未提权时会提示使用一键全装 bat。
+- **一键全装脚本（一次 UAC）**：安装完成后安装根目录有 `install-all-tools.bat` 与 `install-all-tools.ps1`（Release zip 的 `install/` 目录也有）。双击 `install-all-tools.bat` 只需授权一次 UAC，脚本会自动定位 super-agent.exe / 数据目录 / 环境配置并执行 `toolbox install --all`，下载安装部署全部 36 个工具；`-CheckOnly` 只做检测。
+- CLI（可脚本化）：`super-agent toolbox check [--json] [--env-file FILE]`；`super-agent toolbox install <id...> [--missing|--all] [--download-only] [--env-file FILE] [--json]`。
 - 接口：`GET /toolbox/check`；`POST /toolbox/install`（`{"ids":[...]}` 或 `{"all_missing":true}`）；SSE `type=toolbox` 实时进度。
 - 网络：下载走 GitHub Release；若机器访问 GitHub 需要代理，在 `super-agent.env` 加入 `HTTPS_PROXY` / `HTTP_PROXY`（例如 `http://127.0.0.1:10808`）与 `NO_PROXY=127.0.0.1,localhost,::1` 后重启服务，再点下载即可。
 

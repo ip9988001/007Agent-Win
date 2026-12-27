@@ -2,6 +2,20 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.12] - 2026-12-27
+
+### Added / Changed
+- **36 个工具全部补充「是什么 / 有什么功能 / 用来干嘛」说明（阶段 22）**：`internal/toolbox/manifest.json` 每项新增 `what`、`functions`、`usage` 三个字段并在 `GET /toolbox/check` 返回；工具配置箱 UI 每行以「是什么 / 功能 / 用途」三行明确展示（内置清单 36 项全部填写，测试断言非空）。
+- **一键安装全部（含安装器）+ 单项下载/安装**：
+  - 工具配置箱新增底部按钮「一键安装全部（含安装器）」→ `POST /toolbox/install {"all":true}`；保留「一键补齐缺失（便携工具）」（`{"all_missing":true}`，不含安装器）。
+  - 安装器类单项操作：`下载并安装`（下载后静默安装，需要管理员/服务权限）、`仅下载`（只保存安装包，不需要管理员）；已下载状态显示「安装」按钮。
+  - `InstallOptions` 新增 `All`、`DownloadOnly`；`All` 选中全部未就绪项（missing/broken/downloaded，含安装器类）；静默安装参数：7-Zip `/S`、JDK21 `msiexec /i ... /qn /norestart`、Cheat Engine 7.7 Inno `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`、VS Build Tools `--quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended`、Windows SDK `/quiet /norestart /features OptionId.WindowsDesktopSoftwareDevelopmentKit`、WDK `/quiet /norestart`；安装后轮询检测确认（VS 60 分钟 / SDK+WDK 30 分钟 / 其他 5–15 分钟超时；3010/1641 视为成功待重启）；未提升权限时返回中文提示（`internal/toolbox/elevate_windows.go` / `elevate_other.go` 的 `IsElevated()`）。
+  - CLI 新增：`toolbox install --all`、`--download-only`、`--env-file FILE`、`--yes`（忽略确认）；`--all` 未提权时直接中文报错并提示使用 bat。
+- **一键全装全部工具的 bat / ps1 脚本**：
+  - 新增 `install/install-all-tools.bat`（`chcp 65001`，`net session` 检测未提权时通过 PowerShell `Start-Process -Verb RunAs` 自动申请**一次 UAC**，随后调用同目录 `install-all-tools.ps1`）与 `install/install-all-tools.ps1`（自动定位 `super-agent.exe`、服务 `--data-dir`、`super-agent.env`，调用 `toolbox install --all --yes`；`-CheckOnly` 仅检测）。
+  - `install.ps1` 安装完成时把两个脚本复制到安装根目录 `<InstallDir>\install-all-tools.bat` / `.ps1`；Release zip 同时包含 `install/` 下脚本。
+- UI：工具配置箱底部提示补充 `install-all-tools.bat`；`#toolboxPanel .pf` 支持换行；`ui_group_test.go` 新增阶段 22 标记断言；`toolbox_test.go` 新增 36 项说明非空断言、DownloadOnly 与 All 选择测试；`verify-windows.ps1` 校验 `what/functions/usage` 非空并新增一键全装脚本存在/可解析检查（共 34 项）。
+
 ## [v1.0.11] - 2026-12-27
 
 ### Added

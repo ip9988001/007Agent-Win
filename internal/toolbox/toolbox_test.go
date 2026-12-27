@@ -60,6 +60,9 @@ func TestDefaultManifest36(t *testing.T) {
 		if it.Title == "" || it.Asset == "" || it.ReleaseTag == "" || it.SHA256 == "" {
 			t.Fatalf("manifest item incomplete: %+v", it)
 		}
+		if it.What == "" || it.Functions == "" || it.Usage == "" {
+			t.Fatalf("item %s missing what/functions/usage explanation: what=%q functions=%q usage=%q", it.ID, it.What, it.Functions, it.Usage)
+		}
 	}
 	want := map[string]int{"逆向": 11, "修改": 3, "游戏": 9, "编译": 5, "运环": 4, "系统": 4}
 	for k, v := range want {
@@ -118,8 +121,9 @@ func TestInstallPortableZipAndInstallerDownload(t *testing.T) {
 	}
 	var events []Event
 	res := mgr.Install(context.Background(), InstallOptions{
-		IDs:      []string{"test-portable", "test-installer"},
-		Progress: func(ev Event) { events = append(events, ev) },
+		IDs:          []string{"test-portable", "test-installer"},
+		DownloadOnly: true,
+		Progress:     func(ev Event) { events = append(events, ev) },
 	})
 	if res.Attempted != 2 || res.Installed != 2 || res.Failed != 0 {
 		t.Fatalf("install result = %+v (events=%v)", res, events)
@@ -259,6 +263,49 @@ func TestSuiteBundleDetection(t *testing.T) {
 	bd := byID["test-procdump"]
 	if bd.Status != "ok_bundled" || bd.Source != "bundled" {
 		t.Fatalf("bundle status = %+v", bd)
+	}
+}
+
+// TestAllSelectsPortableAndInstaller：All 模式会同时选中便携工具与安装器（DownloadOnly 时安装器只下载）。
+func TestAllSelectsPortableAndInstaller(t *testing.T) {
+	innerP := zipBytes(t, map[string][]byte{"tool.exe": []byte("MZfake-tool")})
+	outerP := zipBytes(t, map[string][]byte{"tool.zip": innerP})
+	outerI := zipBytes(t, map[string][]byte{"setup.exe": []byte("MZfake-setup")})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "setup") {
+			_, _ = w.Write(outerI)
+			return
+		}
+		_, _ = w.Write(outerP)
+	}))
+	defer srv.Close()
+	mgr := NewManager(t.TempDir())
+	mgr.HTTPClient = srv.Client()
+	mgr.BaseURL = func(tag, asset string) string { return srv.URL + "/" + asset }
+	mgr.Items = []Item{
+		{
+			ID: "test-portable", Category: "运环", CatSlug: "runtime", Name: "tool.zip", Title: "Tool",
+			Kind: "portable", ReleaseTag: "tools-test-v1.0.0", Asset: "portable.zip", Original: "tool.zip",
+			Size: int64(len(outerP)), SHA256: shaHex(outerP), Bins: []string{"tool.exe"}, SystemDetect: "managed_only",
+		},
+		{
+			ID: "test-installer", Category: "运环", CatSlug: "runtime", Name: "setup.exe", Title: "Setup",
+			Kind: "installer", ReleaseTag: "tools-test-v1.0.0", Asset: "setup.zip", Original: "setup.exe",
+			Size: int64(len(outerI)), SHA256: shaHex(outerI), SystemDetect: "managed_only",
+		},
+	}
+	res := mgr.Install(context.Background(), InstallOptions{All: true, DownloadOnly: true})
+	if res.Attempted != 2 || res.Installed != 2 || res.Failed != 0 {
+		t.Fatalf("all install result = %+v", res)
+	}
+	rep := mgr.Check(context.Background())
+	for _, st := range rep.Items {
+		if st.ID == "test-installer" && st.Status != "downloaded" {
+			t.Fatalf("installer status = %+v, want downloaded", st)
+		}
+		if st.ID == "test-portable" && st.Status != "ok" {
+			t.Fatalf("portable status = %+v, want ok", st)
+		}
 	}
 }
 

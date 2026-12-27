@@ -19,7 +19,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "ghidra"
+    "system_detect": "ghidra",
+    "what": "NSA 开源的软件逆向工程套件 Ghidra，运行依赖 JDK。",
+    "functions": "反汇编、反编译（Decompiler）、字符串/符号分析、交叉引用、脚本自动化（Java/Python）、二进制补丁与差异对比。",
+    "usage": "分析未知 exe/dll/固件、还原算法与协议、定位漏洞或做恶意样本分析；配好 JDK25 后运行 ghidraRun.bat 启动。"
   },
   {
     "id": "re-jdk25",
@@ -42,7 +45,10 @@
       "-version"
     ],
     "version_match": "25",
-    "system_detect": "java_version"
+    "system_detect": "java_version",
+    "what": "Eclipse Temurin JDK 25 运行时，Ghidra 等 Java 工具依赖的运行环境。",
+    "functions": "提供 java / javac / jar 等命令和完整 Java 工具链，支持编译、运行、调试 Java 程序。",
+    "usage": "启动 Ghidra、运行 Java 版逆向/安全工具或自己写 Java 小工具；加入 PATH 后可直接 java -version 验证。"
   },
   {
     "id": "re-cutter",
@@ -63,7 +69,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "基于 Rizin 的图形化逆向分析框架 Cutter。",
+    "functions": "反汇编/反编译视图、控制流图、调试器集成、字符串/十六进制编辑、插件扩展。",
+    "usage": "更直观地分析二进制结构、跟踪执行流程，适合入门逆向与快速定位关键函数。"
   },
   {
     "id": "re-x64dbg",
@@ -84,7 +93,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "开源的 Windows x64/x32 用户态调试器 x64dbg。",
+    "functions": "断点/内存断点/硬件断点、单步跟踪、内存与寄存器查看修改、调用栈、脚本与插件（可装 ScyllaHide）。",
+    "usage": "动态调试 exe/dll、脱壳、分析授权校验/算法、定位崩溃与反调试逻辑。"
   },
   {
     "id": "re-scyllahide",
@@ -105,7 +117,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "x64dbg 的反反调试插件 ScyllaHide。",
+    "functions": "隐藏/绕过常见反调试检测（PEB、NtQueryInformationProcess、硬件断点、时间检测等），附带命令行注入器。",
+    "usage": "调试带反调试保护的软件或加壳样本时，让 x64dbg 能正常下断和跟踪。"
   },
   {
     "id": "re-scylla",
@@ -127,7 +142,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "导入表重建与 IAT 修复工具 Scylla。",
+    "functions": "转储/修复被加壳程序的内存镜像，重建 IAT、修复 OEP、导出导入函数表，生成可运行 dump。",
+    "usage": "脱壳后期修复 IAT，把内存中的程序还原成可静态分析的 PE 文件。"
   },
   {
     "id": "re-reclass",
@@ -148,7 +166,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "ReClass.NET 内存结构恢复工具。",
+    "functions": "可视化编辑内存节点、定义结构体/指针/数组、跟踪类成员与虚表、导出结构定义。",
+    "usage": "逆向游戏或软件时还原内存中的对象结构（如坐标、血量、物品等数据结构）。"
   },
   {
     "id": "re-novmp",
@@ -168,7 +189,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "NoVmp——针对 VMProtect 虚拟化保护的去虚拟化研究工具。",
+    "functions": "辅助分析 VMProtect 虚拟化代码、跟踪和还原虚拟指令/handler、导出分析结果。",
+    "usage": "研究被 VMProtect 保护的样本、辅助脱壳与算法还原（仅用于授权/自有样本研究）。"
   },
   {
     "id": "re-innoextract",
@@ -190,7 +214,10 @@
       "--version"
     ],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "innoextract——Inno Setup 安装包解包工具。",
+    "functions": "列出/提取 Inno Setup 安装包内文件、版本信息、组件与脚本数据，无需运行安装器。",
+    "usage": "不解包安装即可查看或提取使用 Inno Setup 打包的工具文件。"
   },
   {
     "id": "re-innounp",
@@ -210,7 +237,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "innounp——Inno Setup 安装包解包器的另一实现。",
+    "functions": "解包 Inno Setup 安装程序，支持提取文件、脚本、注册表与安装节信息。",
+    "usage": "innoextract 的补充工具；遇到不同版本 Inno Setup 包时换用它尝试解包。"
   },
   {
     "id": "re-nasm",
@@ -232,7 +262,10 @@
       "-v"
     ],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "NASM（Netwide Assembler）2.16.03 汇编器。",
+    "functions": "把 x86/x64 汇编源码编译成目标文件（.obj/.o），支持多种输出格式与宏。",
+    "usage": "编写/编译汇编代码、shellcode 或研究底层指令；命令行示例：nasm -f win64 xx.asm。"
   },
   {
     "id": "ce-ce74-zip",
@@ -255,7 +288,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "ce74"
+    "system_detect": "ce74",
+    "what": "Cheat Engine 7.4 便携版压缩包（zip）。",
+    "functions": "内存扫描/修改、数值搜索、指针扫描、代码注入与 Lua 脚本、调试器与变速器。",
+    "usage": "单机游戏/自有程序的内存数据调试与研究；解压即用，zip 版适合留档和便携使用。"
   },
   {
     "id": "ce-ce74-dir",
@@ -277,7 +313,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "ce74"
+    "system_detect": "ce74",
+    "what": "Cheat Engine 7.4 便携版解压目录。",
+    "functions": "与 zip 版相同：内存扫描/修改、指针扫描、脚本、调试与变速功能。",
+    "usage": "直接运行 Cheat Engine.exe 做内存数据研究；目录版省去解压步骤。"
   },
   {
     "id": "ce-ce77",
@@ -295,7 +334,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "ce77"
+    "system_detect": "ce77",
+    "what": "Cheat Engine 7.7 离线安装器。",
+    "functions": "安装 Cheat Engine 7.7 正式版（内存扫描/修改、调试、脚本、指针扫描等）。",
+    "usage": "想使用较新的 7.7 版本时运行安装；属于安装器类，需要管理员权限。"
   },
   {
     "id": "game-squalr",
@@ -317,7 +359,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "Squalr——开源游戏内存扫描与修改器。",
+    "functions": "内存扫描/过滤/修改、指针扫描、脚本化（Lua/C#）、进程与模块查看。",
+    "usage": "游戏内存数据调试与研究，是 Cheat Engine 之外的开源替代。"
   },
   {
     "id": "game-dumper7-dll",
@@ -337,7 +382,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "Dumper-7 动态库（DLL）——UE4/UE5 SDK Dumper 的运行时组件。",
+    "functions": "在目标进程内遍历 UE 对象、生成 SDK 头文件与偏移信息。",
+    "usage": "配合 Dumper-7 工具导出 Unreal Engine 4/5 游戏的类结构、函数与偏移，供逆向/Mod 研究。"
   },
   {
     "id": "game-dumper7-pdb",
@@ -357,7 +405,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "Dumper-7 的调试符号文件（PDB）。",
+    "functions": "保存 Dumper-7.dll 的符号、类型与行号信息，便于调试器定位。",
+    "usage": "崩溃排查或研究 Dumper-7 内部逻辑时配合 pdb 调试。"
   },
   {
     "id": "game-dumper7-src",
@@ -375,7 +426,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "Dumper-7 源码包。",
+    "functions": "包含 Dumper-7 的 C++ 源码与工程文件，可自行审计、修改和重新编译。",
+    "usage": "需要自定义 Dumper-7 功能（新增 UE 版本支持/调整输出）时，用 VS Build Tools 编译。"
   },
   {
     "id": "game-minhook-bin",
@@ -393,7 +447,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "MinHook 预编译二进制与头文件。",
+    "functions": "提供 x86/x64 的 MinHook DLL/LIB 与 include 头文件，用于 API Hook。",
+    "usage": "开发 DLL 插件、安全测试或外挂研究时，无需自己编译即可链接 MinHook 做函数钩子。"
   },
   {
     "id": "game-minhook-lib",
@@ -411,7 +468,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "MinHook 静态库与头文件。",
+    "functions": "提供 MinHook 静态库（lib）与 include，编译时直接静态链接进程序。",
+    "usage": "自制工具需要内置 Hook 能力、不想依赖额外 DLL 时使用。"
   },
   {
     "id": "game-minhook-src",
@@ -429,7 +489,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "MinHook 源码包。",
+    "functions": "完整的 MinHook C/C++ 源代码与工程，可审计、修改和编译。",
+    "usage": "研究 Hook 原理或为特殊编译环境定制 MinHook 时使用。"
   },
   {
     "id": "game-kiero",
@@ -447,7 +510,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "Kiero——ImGui D3D11/D3D12 钩子库。",
+    "functions": "自动选择并 hook Direct3D 11/12 的 Present 等函数，提供 ImGui 渲染接口。",
+    "usage": "在自研 DLL 或游戏叠加层中注入并绘制 ImGui 调试/配置界面。"
   },
   {
     "id": "game-imgui",
@@ -465,7 +531,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "Dear ImGui 源码库。",
+    "functions": "即时模式 GUI 库，提供窗口/按钮/输入/图表等控件与多渲染后端。",
+    "usage": "为工具或 DLL 编写调试界面、配置面板或叠加层；可与 Kiero 等渲染钩子配合。"
   },
   {
     "id": "build-winlibs-x64",
@@ -488,7 +557,10 @@
       "--version"
     ],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "WinLibs x64（MinGW-w64 + GCC）编译工具链。",
+    "functions": "提供 gcc/g++、binutils、mingw32-make 等 64 位编译工具。",
+    "usage": "在 Windows 上编译 C/C++ 源码、DLL 或 MinHook/Dumper-7 等项目（轻量、免装 VS）。"
   },
   {
     "id": "build-winlibs-i686",
@@ -511,7 +583,10 @@
       "--version"
     ],
     "version_match": "",
-    "system_detect": "path_bins"
+    "system_detect": "path_bins",
+    "what": "WinLibs i686（32 位 MinGW-w64 + GCC）编译工具链。",
+    "functions": "提供 32 位 gcc/g++、binutils、make 等，生成 x86 目标程序。",
+    "usage": "需要编译 32 位 exe/dll 或调试 x86 程序时使用。"
   },
   {
     "id": "build-vs-buildtools",
@@ -529,7 +604,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "vs"
+    "system_detect": "vs",
+    "what": "Visual Studio Build Tools（VS 生成工具）安装器。",
+    "functions": "安装 MSVC 编译器（cl.exe）、MSBuild、Windows SDK 引用与 C++ 构建工具。",
+    "usage": "编译需要 MSVC/CMake/MSBuild 的项目（如 Dumper-7 源码）；体积大、安装时间长。"
   },
   {
     "id": "build-winsdk",
@@ -547,7 +625,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "winsdk"
+    "system_detect": "winsdk",
+    "what": "Windows SDK 安装器。",
+    "functions": "安装 Windows 头文件、库、签名/资源工具、调试组件等。",
+    "usage": "用 MSVC/CMake 编译 Windows 原生程序或调用 Windows API 时提供头文件和导入库。"
   },
   {
     "id": "build-wdk",
@@ -565,7 +646,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "wdk"
+    "system_detect": "wdk",
+    "what": "Windows Driver Kit 22H2 安装器。",
+    "functions": "安装驱动开发所需头文件/库（km）、WDK 工具与测试签名支持。",
+    "usage": "开发、编译和调试 Windows 内核驱动（.sys）时使用。"
   },
   {
     "id": "runtime-python3119-amd64",
@@ -587,7 +671,10 @@
       "--version"
     ],
     "version_match": "3.11.9",
-    "system_detect": "python3119"
+    "system_detect": "python3119",
+    "what": "Python 3.11.9 嵌入式版（64 位 amd64）。",
+    "functions": "独立 Python 解释器与标准库，无需系统安装即可运行。",
+    "usage": "给 007 脚本或工具提供隔离的 Python 3.11.9 64 位环境，或用 python.exe 运行 .py 脚本。"
   },
   {
     "id": "runtime-python3119-win32",
@@ -609,7 +696,10 @@
       "--version"
     ],
     "version_match": "3.11.9",
-    "system_detect": "managed_only"
+    "system_detect": "managed_only",
+    "what": "Python 3.11.9 嵌入式版（32 位 win32）。",
+    "functions": "32 位独立 Python 解释器与标准库。",
+    "usage": "需要运行或兼容 32 位 Python 脚本、调试 32 位目标时使用。"
   },
   {
     "id": "runtime-jdk21",
@@ -627,7 +717,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "21",
-    "system_detect": "java_version"
+    "system_detect": "java_version",
+    "what": "JDK 21 安装包（MSI）。",
+    "functions": "安装 OpenJDK/Temurin 21 运行环境与开发工具（java/javac/jar）。",
+    "usage": "运行依赖 Java 21 的工具或为旧项目提供 JDK 21 环境（可与 JDK25 并存）。"
   },
   {
     "id": "runtime-7zip",
@@ -645,7 +738,10 @@
     "bins": [],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "sevenzip"
+    "system_detect": "sevenzip",
+    "what": "7-Zip 25.01 x64 安装包。",
+    "functions": "安装 7-Zip 图形与命令行工具（7z.exe/7zFM.exe/7zG.exe），支持 zip/7z/rar/iso 等多种格式解压压缩。",
+    "usage": "日常解压缩/打包；也是工具箱解压 rar 等格式的完整工具来源（工具箱会自动利用它解 rar，无需手动安装）。"
   },
   {
     "id": "sys-sysinternals-suite",
@@ -668,7 +764,10 @@
     ],
     "verify_args": [],
     "version_match": "",
-    "system_detect": "sysinternals_suite"
+    "system_detect": "sysinternals_suite",
+    "what": "微软 Sysinternals 工具套件（SysinternalsSuite）。",
+    "functions": "包含 Process Explorer、Process Monitor、ProcDump、Autoruns、TCPView、PsTools 等数十款系统排障工具。",
+    "usage": "查看进程/句柄/启动项、监控文件与注册表活动、抓崩溃 dump、排查系统与恶意进程。"
   },
   {
     "id": "sys-procexp64",
@@ -690,7 +789,10 @@
     "version_match": "",
     "system_detect": "path_bins",
     "bundle_of": "sys-sysinternals-suite",
-    "bundle_bin": "procexp64.exe"
+    "bundle_bin": "procexp64.exe",
+    "what": "Process Explorer（procexp64.exe）——微软高级进程查看器。",
+    "functions": "查看进程树、命令行、加载的 DLL、句柄、线程、CPU/内存、数字签名与 VirusTotal 查询。",
+    "usage": "排查哪个进程占用文件/端口、分析可疑进程与 DLL 注入，可替代任务管理器。"
   },
   {
     "id": "sys-procdump64",
@@ -712,7 +814,10 @@
     "version_match": "",
     "system_detect": "path_bins",
     "bundle_of": "sys-sysinternals-suite",
-    "bundle_bin": "procdump64.exe"
+    "bundle_bin": "procdump64.exe",
+    "what": "ProcDump（procdump64.exe）——微软进程转储工具。",
+    "functions": "按崩溃/CPU/内存/挂起等条件自动抓取进程内存转储（dump），也支持手动 dump。",
+    "usage": "程序崩溃或卡死时抓 dump 交给调试器分析；安全分析时转储可疑进程内存。"
   },
   {
     "id": "sys-procmon64",
@@ -734,6 +839,9 @@
     "version_match": "",
     "system_detect": "path_bins",
     "bundle_of": "sys-sysinternals-suite",
-    "bundle_bin": "Procmon64.exe"
+    "bundle_bin": "Procmon64.exe",
+    "what": "Process Monitor（Procmon64.exe）——微软进程监控工具。",
+    "functions": "实时记录文件、注册表、进程、线程、网络与 DLL 活动，支持过滤器与进程树。",
+    "usage": "定位程序读写失败、安装问题、注册表/文件访问，或排查恶意行为。"
   }
 ]

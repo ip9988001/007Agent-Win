@@ -11,10 +11,9 @@ import (
 )
 
 type fakeToolboxView struct {
-	lastIDs        []string
-	lastAllMissing bool
-	calls          int
-	err            error
+	lastReq ToolboxInstallRequest
+	calls   int
+	err     error
 }
 
 func (f *fakeToolboxView) Check() any {
@@ -25,9 +24,9 @@ func (f *fakeToolboxView) Check() any {
 	}
 }
 
-func (f *fakeToolboxView) Install(ids []string, allMissing bool) error {
+func (f *fakeToolboxView) Install(req ToolboxInstallRequest) error {
 	f.calls++
-	f.lastIDs, f.lastAllMissing = ids, allMissing
+	f.lastReq = req
 	return f.err
 }
 
@@ -51,15 +50,29 @@ func TestToolboxRoutes(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"started":true`) || view.calls != 1 {
 		t.Fatalf("POST /toolbox/install = %d %s calls=%d", rec.Code, rec.Body.String(), view.calls)
 	}
-	if len(view.lastIDs) != 2 || view.lastIDs[0] != "re-ghidra" || view.lastAllMissing {
-		t.Fatalf("install args = %v allMissing=%v", view.lastIDs, view.lastAllMissing)
+	if len(view.lastReq.IDs) != 2 || view.lastReq.IDs[0] != "re-ghidra" || view.lastReq.AllMissing {
+		t.Fatalf("install args = %+v", view.lastReq)
 	}
 
 	// POST all_missing
 	rec = httptest.NewRecorder()
 	gw.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/toolbox/install", strings.NewReader(`{"all_missing":true}`)))
-	if rec.Code != 200 || !view.lastAllMissing || view.calls != 2 {
-		t.Fatalf("POST all_missing = %d allMissing=%v calls=%d", rec.Code, view.lastAllMissing, view.calls)
+	if rec.Code != 200 || !view.lastReq.AllMissing || view.calls != 2 {
+		t.Fatalf("POST all_missing = %d req=%+v calls=%d", rec.Code, view.lastReq, view.calls)
+	}
+
+	// POST all（一键安装全部，含安装器）
+	rec = httptest.NewRecorder()
+	gw.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/toolbox/install", strings.NewReader(`{"all":true}`)))
+	if rec.Code != 200 || !view.lastReq.All || view.calls != 3 {
+		t.Fatalf("POST all = %d req=%+v calls=%d", rec.Code, view.lastReq, view.calls)
+	}
+
+	// POST download_only（仅下载安装包）
+	rec = httptest.NewRecorder()
+	gw.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/toolbox/install", strings.NewReader(`{"ids":["runtime-7zip"],"download_only":true}`)))
+	if rec.Code != 200 || !view.lastReq.DownloadOnly || len(view.lastReq.IDs) != 1 || view.calls != 4 {
+		t.Fatalf("POST download_only = %d req=%+v calls=%d", rec.Code, view.lastReq, view.calls)
 	}
 
 	// 空请求 → 400 中文提示

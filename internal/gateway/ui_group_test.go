@@ -60,9 +60,11 @@ func TestSidebarWorkspaceGroupingMarkup(t *testing.T) {
 	// 阶段 21：右上角工具配置箱按钮 + 弹窗 + 36 项检测/安装接口 + SSE 进度。
 	for _, want := range []string{
 		`id="btnToolbox"`, `id="toolboxPanel"`, `id="btnTbxInstallAll"`,
-		"loadToolbox", "installToolboxItem", "installToolboxMissing",
-		"/toolbox/check", "/toolbox/install", `type==="toolbox"`, "tbx-badge",
-		"一键补齐缺失（便携工具）", "工具配置箱",
+		"loadToolbox", "installToolboxItem", "installToolboxMissing", "installToolboxAll",
+		"/toolbox/check", "/toolbox/install", `type==="toolbox"`, "tbx-badge", "tbx-facts",
+		"一键补齐缺失（便携工具）", "一键安装全部（含安装器）", "工具配置箱",
+		`download_only:true`, `{all:true}`, "install-all-tools.bat",
+		"是什么", "功能", "用途",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("ui.html missing toolbox marker %q", want)

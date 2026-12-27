@@ -374,10 +374,11 @@ if (-not $SkipSmoke) {
       if ($r.Code -eq 200) {
         try {
           $tj = $r.Body | ConvertFrom-Json
-          $tbxHttpOk = ($tj.summary.total -eq 36) -and (@($tj.items).Count -eq 36) -and (@($tj.categories).Count -eq 6)
+          $descOk = @($tj.items | Where-Object { [string]::IsNullOrWhiteSpace($_.what) -or [string]::IsNullOrWhiteSpace($_.functions) -or [string]::IsNullOrWhiteSpace($_.usage) }).Count -eq 0
+          $tbxHttpOk = ($tj.summary.total -eq 36) -and (@($tj.items).Count -eq 36) -and (@($tj.categories).Count -eq 6) -and $descOk
         } catch { $tbxHttpOk = $false }
       }
-      Add-Check 'GET /toolbox/check → 200（36 项 / 6 分类）' $tbxHttpOk ("status=$($r.Code)")
+      Add-Check 'GET /toolbox/check → 200（36 项 / 6 分类 / 每项有说明）' $tbxHttpOk ("status=$($r.Code)")
 
       # 4.1e toolbox CLI（纯脚本检测）：toolbox check --json → exit 0 / 36 项
       $tbxJson = Join-Path $tmp 'toolbox.json'
@@ -399,6 +400,18 @@ if (-not $SkipSmoke) {
         } catch { $tbxDetail += ' parse-error' }
       }
       Add-Check 'toolbox CLI check --json → exit 0 / 36 项' $tbxCliOk $tbxDetail
+
+      # 4.1f 一键全装脚本（阶段 22）：install/install-all-tools.bat + .ps1 存在且 ps1 语法可解析
+      $batOk = Test-Path -LiteralPath (Join-Path $RepoDir 'install\install-all-tools.bat')
+      $ps1Path = Join-Path $RepoDir 'install\install-all-tools.ps1'
+      $ps1Ok = Test-Path -LiteralPath $ps1Path
+      if ($ps1Ok) {
+        $toks2 = $null
+        $errs2 = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($ps1Path, [ref]$toks2, [ref]$errs2) | Out-Null
+        $ps1Ok = ($errs2.Count -eq 0)
+      }
+      Add-Check '一键全装脚本 install-all-tools.bat + .ps1 存在且可解析' ($batOk -and $ps1Ok) ("bat=$batOk ps1=$ps1Ok")
 
       # 4.2 GET /sessions
       $r = Invoke-Http -Method 'GET' -Path '/sessions'

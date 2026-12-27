@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -121,7 +122,8 @@ func statusForKind(kind string) string {
 func (m *Manager) baseStatus(it Item) ItemStatus {
 	return ItemStatus{
 		ID: it.ID, Category: it.Category, Name: it.Name, Title: it.Title,
-		Desc: it.Desc, Kind: it.Kind, ReleaseTag: it.ReleaseTag, Asset: it.Asset,
+		Desc: it.Desc, What: it.What, Functions: it.Functions, Usage: it.Usage,
+		Kind: it.Kind, ReleaseTag: it.ReleaseTag, Asset: it.Asset,
 		Size: it.Size, SHA256: it.SHA256, NeedsAdmin: it.Kind == "installer",
 	}
 }
@@ -243,7 +245,16 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) InstallResul
 		byID[st.ID] = st
 	}
 	var targets []Item
-	if opts.AllMissing {
+	if opts.All {
+		// 一键安装全部：所有未就绪的项（含安装器类；下载态安装器也会执行静默安装）。
+		for _, it := range m.Items {
+			st := byID[it.ID]
+			if st.Status == "ok" || st.Status == "ok_bundled" || st.Status == "library" {
+				continue
+			}
+			targets = append(targets, it)
+		}
+	} else if opts.AllMissing {
 		for _, it := range m.Items {
 			if it.Kind == "installer" {
 				continue
@@ -277,13 +288,36 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) InstallResul
 			continue
 		}
 		progress(Event{ID: it.ID, Name: it.Title, Stage: "start", Message: "开始处理：" + it.Title})
-		if err := m.installOne(ctx, it, progress); err != nil {
+		isInstallerDownload := it.Kind == "installer" && opts.DownloadOnly
+		var ierr error
+		if it.Kind == "installer" {
+			if opts.DownloadOnly {
+				ierr = m.downloadInstallerOnly(ctx, it, progress)
+			} else {
+				ierr = m.installInstaller(ctx, it, progress)
+			}
+		} else {
+			ierr = m.installOne(ctx, it, progress)
+		}
+		if ierr != nil {
 			res.Failed++
-			res.Errors = append(res.Errors, it.Name+": "+err.Error())
-			progress(Event{ID: it.ID, Name: it.Title, Stage: "fail", Message: err.Error()})
+			res.Errors = append(res.Errors, it.Name+": "+ierr.Error())
+			progress(Event{ID: it.ID, Name: it.Title, Stage: "fail", Message: ierr.Error()})
 			continue
 		}
 		st2 := m.statusOf(ctx, it)
+		if isInstallerDownload {
+			if st2.Status == "downloaded" {
+				res.Installed++
+				progress(Event{ID: it.ID, Name: it.Title, Stage: "done", Message: "安装包已下载：" + st2.Path, OK: true})
+				continue
+			}
+			msg := "安装包下载后状态异常：" + st2.Detail
+			res.Failed++
+			res.Errors = append(res.Errors, it.Name+": "+msg)
+			progress(Event{ID: it.ID, Name: it.Title, Stage: "fail", Message: msg})
+			continue
+		}
 		if st2.Status == "missing" || st2.Status == "broken" {
 			msg := "部署后校验失败：" + st2.Detail
 			res.Failed++
@@ -302,6 +336,101 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) InstallResul
 	msg := fmt.Sprintf("安装完成：成功 %d，失败 %d，跳过 %d", res.Installed, res.Failed, res.Skipped)
 	progress(Event{Stage: "complete", Message: msg, OK: res.Failed == 0})
 	return res
+}
+
+// downloadInstallerOnly 只把安装器类工具的安装包下载并保存到管理目录（不需要管理员）。
+func (m *Manager) downloadInstallerOnly(ctx context.Context, it Item, progress func(Event)) error {
+	if f := findInstallerFile(m.destDir(it), it.Original); f != "" {
+		return nil
+	}
+	return m.installOne(ctx, it, progress)
+}
+
+// installerSilentArgs 返回安装器类工具的静默安装参数与超时时间。
+func installerSilentArgs(it Item, installer string) ([]string, time.Duration) {
+	switch it.ID {
+	case "runtime-7zip":
+		return []string{"/S"}, 5 * time.Minute
+	case "runtime-jdk21":
+		return []string{"/i", installer, "/qn", "/norestart"}, 15 * time.Minute
+	case "ce-ce77":
+		// Cheat Engine 7.7 安装包为 Inno Setup 6.4：使用 Inno 的静默参数。
+		return []string{"/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"}, 10 * time.Minute
+	case "build-vs-buildtools":
+		return []string{"--quiet", "--wait", "--norestart", "--nocache",
+			"--add", "Microsoft.VisualStudio.Workload.VCTools", "--includeRecommended"}, 60 * time.Minute
+	case "build-winsdk":
+		return []string{"/quiet", "/norestart", "/features", "OptionId.WindowsDesktopSoftwareDevelopmentKit"}, 30 * time.Minute
+	case "build-wdk":
+		return []string{"/quiet", "/norestart"}, 30 * time.Minute
+	}
+	return nil, 0
+}
+
+func isRebootSuccessCode(code int) bool {
+	return code == 3010 || code == 1641
+}
+
+// installInstaller 下载（或复用已下载）安装包，并在管理员权限下执行静默安装。
+// 安装完成后轮询检测结果（最长 20 秒），必须能被系统检测规则识别为已安装才算成功。
+func (m *Manager) installInstaller(ctx context.Context, it Item, progress func(Event)) error {
+	if !IsElevated() {
+		return fmt.Errorf("安装器类需要管理员权限：请运行 007 安装目录下的 install-all-tools.bat（只需一次 UAC 授权），或以管理员身份运行")
+	}
+	dest := m.destDir(it)
+	installer := findInstallerFile(dest, it.Original)
+	if installer == "" {
+		if err := m.installOne(ctx, it, progress); err != nil {
+			return err
+		}
+		installer = findInstallerFile(dest, it.Original)
+	}
+	if installer == "" {
+		return fmt.Errorf("安装包文件缺失：%s", it.Original)
+	}
+	args, timeout := installerSilentArgs(it, installer)
+	if len(args) == 0 || timeout <= 0 {
+		return fmt.Errorf("暂未配置该安装器的静默安装参数")
+	}
+	progress(Event{ID: it.ID, Name: it.Title, Stage: "install", Message: "正在静默安装 " + it.Name + "（可能需要几分钟到几十分钟）…"})
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	bin := installer
+	if it.ID == "runtime-jdk21" {
+		bin = "msiexec.exe"
+	}
+	cmd := exec.CommandContext(cctx, bin, args...)
+	cmd.Env = sysenv.PrepareRuntimeEnv(os.Environ(), nil, runtime.GOOS)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		code := -1
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		}
+		if cctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("静默安装超时（%s）", timeout)
+		}
+		if !isRebootSuccessCode(code) {
+			return fmt.Errorf("静默安装失败（exit %d）：%s", code, truncate(strings.TrimSpace(string(out)), 240))
+		}
+	}
+	// 安装器退出后给系统一点时间落盘/写注册表，再轮询检测。
+	deadline := time.Now().Add(20 * time.Second)
+	var last ItemStatus
+	for {
+		last = m.statusOf(ctx, it)
+		if last.Status == "ok" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("静默安装已结束但未检测到安装结果：%s", last.Detail)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(1 * time.Second):
+		}
+	}
 }
 
 func (m *Manager) installOne(ctx context.Context, it Item, progress func(Event)) error {
