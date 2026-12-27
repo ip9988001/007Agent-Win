@@ -572,7 +572,7 @@ Remove-Item Env:GOOS,Env:GOARCH
 
 - `go build ./...`（windows/amd64）、`GOOS=linux GOARCH=amd64 go build ./...`、`go vet ./...`：全过。
 - `go test ./... -count=1`：全部包 ok（含新包 `internal/subagent` 与 mock LLM e2e：主 spawn 2 个后台子任务 → 都跑完 → 父收到结算通知；list_agents；send_message 冷恢复续聊；群聊发言/@；interrupt → aborted）。
-- `verify-windows.ps1 -RepoDir X:\000777\win-007 -InstallDir X:\000777\sa007 -ToolsDir X:\000777\tools -DataDir X:\000777\sa007-data -EnvFile X:\000777\super-agent.env`：`[VERIFY RESULT] PASS`（新增 2 项群聊检查全 PASS）。
+- `verify-windows.ps1 -RepoDir X:\000777\win-007 -InstallDir X:\000777\sa007 -ToolsDir X:\000777\tools -DataDir X:\000777\sa007-data -EnvFile X:\000777\super-agent.env`：**28 PASS / 0 FAIL**，`[VERIFY RESULT] PASS`（新增 2 项群聊检查全 PASS）。
 - `internal/prompt` 的破甲静态测试（redline/refusal/armor lock）全过；`tests/breakarmor/run.py` 为 Linux 线上路径（`/root/super-agent-007`）脚本，本机未连线上实例跑全量，改用 Go 单测覆盖（`go test ./internal/prompt ./internal/agent -count=1`）。
 - 未动 `X:` 生产服务/数据；未重启机器；未打印/写入任何密钥。
 

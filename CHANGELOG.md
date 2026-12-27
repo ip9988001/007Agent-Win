@@ -22,7 +22,7 @@
 - **账本子行带 parent_task_id**：`execution_ledger` / `expense_ledger` 新增 `parent_task_id` 列（旧库启动自动迁移），子智能体行自动写入父任务号；`Ledger.RegisterTaskParent` 供仅带 taskID 的模型费用记账回填。
 - 配置项：`SUBAGENT_MAX_DEPTH`（默认 1）、`SUBAGENT_MAX_ACTIVE`（默认 8）。
 - 测试：`internal/subagent`（深度/maxActive 池/结算/inbox steer 与 queue/中断 keepInbox/冷恢复/持久化重启/@ 匹配/群事件）、`internal/agent`（内置工具分发/steer 注入/ctx 中止/会话元数据）、`internal/config`（MODE 锁定/子智能体默认值）、`internal/ledger`（parent_task_id 迁移与写入）、`internal/gateway`（群聊路由与 SSE）、`cmd/super-agent`（mock LLM e2e：spawn 2 个子任务 → 结算 → send_message 续聊 → 群聊 @ → interrupt）。
-- `verify-windows.ps1` 新增协作群接口 2 项检查（GET /groups/<root> 200；@未知成员 400 中文提示）。
+- `verify-windows.ps1` 新增协作群接口 2 项检查（GET /groups/<root> 200；@未知成员 400 中文提示），总计 28 项全 PASS。
 
 ### Changed
 - **破甲全局锁死**：运行时 `MODE` 固定归一化为 `unrestricted`（`config.Load` 忽略 .env/环境变量里的 MODE，`config.LockedMode` 唯一出口）；WebUI 无模式切换；`install-007.ps1` 的 `.env` 模板不再写 `MODE=`；`007-mode` 切换入口停用（`safe/unrestricted` 直接提示并 exit 1，不再改配置/重启服务）；safe 分支仅保留给单元测试直接构造。
