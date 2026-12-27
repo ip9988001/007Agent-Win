@@ -48,9 +48,10 @@ func TestTimeoutKillsGrandchildren(t *testing.T) {
 			`[System.IO.File]::WriteAllText('%s', [string]$p.Id); Start-Sleep -Seconds 300`, pidFile)
 
 	old := MaxTimeout
-	// 20 秒：CI runner 上 powershell.exe 冷启动 + 拉孙进程 + 写 pid 可能超过 6 秒
-	// （6 秒档曾出现过 pid 文件还没写出来就被超时杀掉的抖动）；20 秒仍 <= InlineThreshold(30s) 走内联。
-	MaxTimeout = 20 * time.Second
+	// 29 秒：CI runner 满载时 powershell.exe 冷启动 + 拉孙进程 + 写 pid 可能超过 20 秒
+	// （2026-12-27 windows-latest CI 实测 20 秒档仍出现 pid 文件未写出就被超时杀掉的抖动）；
+	// 29 秒仍 <= InlineThreshold(30s) 走内联路径。
+	MaxTimeout = 29 * time.Second
 	defer func() { MaxTimeout = old }()
 
 	r, h, err := ex.Run(RunRequest{
