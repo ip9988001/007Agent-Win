@@ -862,5 +862,11 @@ Remove-Item Env:GOOS,Env:GOARCH
 - 预期生产升级后：`GET /sessions/ui-my5dfwvv-cxn4?n=20` 的 round0 `reply` 从 2000 字恢复为 5114 字（含 53 行完整表格），刷新 WebUI 即见全文。
 
 ### 23.4 发布与生产升级
-- 待打 tag `v1.0.14` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `071e9e2` fix(session): store/display full reply and keep context replay capped (stage 23) |
+| CI | tag v1.0.14 run `52090637076` success；main run `52090626694` success |
+| Release | run `52090636993` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.14 （Latest；`007Agent-Win-Setup.exe` 61,799,808 B；`007Agent-Win-win64.zip` 61,504,241 B） |
+| 生产升级（2026-12-27 17:54） | `upgrade-rollback.ps1` exit 0；回滚包 `X:\000777\sa007\rollback\20261227-175410`；新 exe 14,306,304 B / sha256 `06744E95D9EB45DE7426E20DD01392F0DA08165CFB350352606E1C79FDC4029B`；服务 RUNNING；`GET /sessions/ui-my5dfwvv-cxn4?n=20`：3 轮，**round0 reply_len=5114**（修复前 2000），含 `Pinealon` 与第 53 行、完整结尾“未验证/缺口”；round1=1259、round2=652；`GET /` 200（121,645 B）；`/env/doctor` ok 正常 7。 |
 
