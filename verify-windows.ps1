@@ -19,11 +19,12 @@
        - 仅在该副本里把 prompt.MustLoad() 的致命错误降级为日志（本机无 PROMPT_KEY，
          内置提示词无法解密——这是隔离副本方案，仓库源码与加密资产零改动）；
        - 副本编出 super-agent-verify.exe，配隔离数据目录（install\seed-data 131:131）、
-         隔离 .env（MODE=safe + SHADOW_MODE=1 + ALLOW_SHADOW=1 + 假 DEEPSEEK_API_KEY，
-         影子模式不调模型、不执行工具、不连线上服务器；Mock 的 LLM 不会外呼）；
+         隔离 .env（SHADOW_MODE=1 + ALLOW_SHADOW=1 + 假 DEEPSEEK_API_KEY；
+         MODE 已全局锁定 unrestricted，影子模式只记不跑、不调模型、不执行工具、不连线上服务器）；
        - 预置 session-state.json（key=smoke-sess）用于验证会话硬删除；
        - 启动实例并请求：GET /、GET /sessions、POST /wake、GET /sessions/smoke-sess、
-         DELETE /sessions/smoke-sess、GET /sessions/smoke-sess（删后应 404）。
+         DELETE /sessions/smoke-sess、GET /sessions/smoke-sess（删后应 404）、
+         GET /groups/<root>、POST /groups/<root>/messages（@ 未知成员应 400 中文提示）。
   退出码 0 = 全部通过；1 = 有检查失败。
 
 .PARAMETER SkipBuild
@@ -242,8 +243,9 @@ if (-not $SkipSmoke) {
       $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
       $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
 
-      # 隔离 .env：MODE=safe + SHADOW_MODE=1 + ALLOW_SHADOW=1 + 假 key
-      # 影子模式只写一行 shadow 回执，不调模型、不执行工具、不连线上服务器。
+      # 隔离 .env：SHADOW_MODE=1 + ALLOW_SHADOW=1 + 假 key
+      # 运行时 MODE 已全局锁定 unrestricted（全量破甲）；影子模式只写一行 shadow 回执，
+      # 不调模型、不执行工具、不连线上服务器。
       $envLines = @(
         'DATA_DIR=' + $isoData
         'LISTEN_ADDR=127.0.0.1:' + $port
@@ -253,7 +255,6 @@ if (-not $SkipSmoke) {
         'ADVISOR_MODE=off'
         'TIMEOUT_SEC=5'
         'MAX_OUTPUT_CHARS=2000'
-        'MODE=safe'
         'SHADOW_MODE=1'
         'BACKUP_ENABLED=0'
       )
@@ -350,6 +351,13 @@ if (-not $SkipSmoke) {
         if ($logText -match [regex]::Escape($taskId)) { $processed = $true; break }
       }
       Add-Check 'wake task processed (shadow, 无外呼)' $processed ("日志命中 $taskId" + $(if ($logText -match 'shadow_agent') { '，status=shadow_agent' } else { '' }))
+
+      # 4.3b 协作群接口（阶段 13）：GET /groups/<root> 200；@未知成员 → 400 中文提示
+      $r = Invoke-Http -Method 'GET' -Path ('/groups/' + $taskId)
+      Add-Check 'GET /groups/<root> → 200（协作群详情）' ($r.Code -eq 200 -and $r.Body -match 'group_id' -and $r.Body -match 'members') ("status=$($r.Code) bytes=$($r.Body.Length)")
+      $badBody = @{ text = '@不存在的成员 你好' } | ConvertTo-Json -Compress
+      $r = Invoke-Http -Method 'POST' -Path ('/groups/' + $taskId + '/messages') -Body $badBody
+      Add-Check 'POST /groups/<root>/messages @未知成员 → 400 中文提示' ($r.Code -eq 400 -and $r.Body -match '找不到') ("status=$($r.Code) body=$($r.Body.Trim())")
 
       # 4.4 GET /sessions/smoke-sess
       $r = Invoke-Http -Method 'GET' -Path '/sessions/smoke-sess?n=5'
