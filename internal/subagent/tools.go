@@ -20,6 +20,7 @@ const ToolDocs = `【子智能体工具（进程内内置：tool_id 直接用下
 // runTool 执行一个内置工具；返回输出文本或错误。
 func (m *Manager) runTool(taskID, toolID string, inputs []string) (string, error) {
 	pc := m.toolParentCtx(taskID)
+	toolID = strings.ToLower(strings.TrimSpace(toolID))
 	switch toolID {
 	case "subagent":
 		return m.toolSubagent(pc, inputs)

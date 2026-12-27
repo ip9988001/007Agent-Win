@@ -45,6 +45,39 @@ func UnixPathAlias(p string) (string, bool) {
 	return "", false
 }
 
+// ArgvRuntimeKind 判断 argv[0] 需要的运行时类型（大小写不敏感）：
+// "bash" / "python" / "node" / "ps1"，无法判断返回 ""。
+// 与 AdaptArgv 使用同一套目标解析规则（.sh/.py/.js 扩展名与 shebang）。
+func ArgvRuntimeKind(argv []string) string {
+	if len(argv) == 0 {
+		return ""
+	}
+	first := argv[0]
+	target := first
+	if !filepath.IsAbs(first) && !IsUnixAbsolute(first) && strings.ContainsAny(first, `/\`) {
+		target = ResolveRepoPath(first)
+	}
+	kind := kindByExt(target)
+	if kind == "" {
+		kind = kindByShebang(target)
+	}
+	if kind != "" {
+		return kind
+	}
+	base := strings.ToLower(filepath.Base(first))
+	switch {
+	case base == "bash" || base == "bash.exe" || base == "sh" || base == "sh.exe":
+		return "bash"
+	case base == "python" || base == "python.exe" || base == "python3" || base == "python3.exe" || base == "py" || base == "py.exe":
+		return "python"
+	case base == "node" || base == "node.exe":
+		return "node"
+	case base == "pwsh" || base == "pwsh.exe" || base == "powershell" || base == "powershell.exe":
+		return "ps1"
+	}
+	return ""
+}
+
 // AdaptArgv 把 argv 改写成 Windows 上实际可执行的命令：
 //   - .sh        → Git Bash: <bash.exe> <script> ...
 //   - .py        → python/python3 shim: <python> <script> ...

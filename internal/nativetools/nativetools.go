@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"007-super-agent/internal/procgroup"
+	"007-super-agent/internal/sysenv"
 )
 
 // Dispatch runs a native tool by name. args are the tool inputs, dir is
@@ -131,6 +132,11 @@ func toolRead(args []string, dir string) (string, string, int) {
 		return "", "read: 缺路径参数", 2
 	}
 	path := resolve(dir, args[0])
+	if rp, rerr := sysenv.ResolveExistingPath(path); rerr != nil {
+		return "", "read: " + rerr.Error(), 1
+	} else {
+		path = rp
+	}
 	if err := checkReadPath(path); err != nil {
 		return "", err.Error(), 1
 	}
@@ -302,6 +308,11 @@ func toolEdit(args []string, dir string) (string, string, int) {
 		return "", "edit: 需要 [路径, 旧内容, 新内容] 三个参数", 2
 	}
 	path := resolve(dir, args[0])
+	if rp, rerr := sysenv.ResolveExistingPath(path); rerr != nil {
+		return "", "edit: " + rerr.Error(), 1
+	} else {
+		path = rp
+	}
 	if err := checkWritePath(path); err != nil {
 		return "", err.Error(), 1
 	}
@@ -438,6 +449,11 @@ func toolLs(args []string, dir string) (string, string, int) {
 		target = args[0]
 	}
 	full := resolve(dir, target)
+	if rp, rerr := sysenv.ResolveExistingPath(full); rerr != nil {
+		return "", "ls: " + rerr.Error(), 1
+	} else {
+		full = rp
+	}
 	if err := checkReadPath(full); err != nil {
 		return "", err.Error(), 1
 	}
@@ -483,6 +499,11 @@ func toolGrep(args []string, dir string) (string, string, int) {
 	matches := []string{}
 	for _, p := range paths {
 		full := resolve(dir, p)
+		if rp, rerr := sysenv.ResolveExistingPath(full); rerr != nil {
+			return "", "grep: " + rerr.Error(), 1
+		} else {
+			full = rp
+		}
 		if err := checkReadPath(full); err != nil {
 			return "", err.Error(), 1
 		}

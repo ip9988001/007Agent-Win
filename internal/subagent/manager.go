@@ -279,9 +279,9 @@ func (m *Manager) HandleTool(ctx context.Context, taskID, toolID string, inputs 
 	return out, 0, true
 }
 
-// IsToolName 报告是否为子智能体四件套工具名。
+// IsToolName 报告是否为子智能体四件套工具名（大小写不敏感）。
 func IsToolName(name string) bool {
-	switch name {
+	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "subagent", "send_message", "interrupt_agent", "list_agents":
 		return true
 	}

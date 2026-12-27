@@ -32,6 +32,7 @@ import (
 	"007-super-agent/internal/memory"
 	"007-super-agent/internal/prompt"
 	"007-super-agent/internal/registry"
+	"007-super-agent/internal/sysenv"
 	"007-super-agent/internal/triage"
 )
 
@@ -213,6 +214,11 @@ func parseAction(reply string) (Action, error) {
 	if err := json.Unmarshal([]byte(extractJSON(reply)), &a); err != nil {
 		return a, fmt.Errorf("agent: 决定非法 JSON: %w", err)
 	}
+	// 007 自有命名空间大小写不敏感：action / tool_id / category / subcategory 统一规范化。
+	a.Action = sysenv.NormalizeToolName(a.Action)
+	a.ToolID = sysenv.NormalizeToolName(a.ToolID)
+	a.Category = sysenv.NormalizeToolName(a.Category)
+	a.Subcategory = sysenv.NormalizeToolName(a.Subcategory)
 	if a.Action != "tool" && a.Action != "answer" && a.Action != "expand" {
 		return a, fmt.Errorf("agent: 未知 action %q", a.Action)
 	}
