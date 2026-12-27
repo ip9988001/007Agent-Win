@@ -636,5 +636,12 @@ Remove-Item Env:GOOS,Env:GOARCH
 - `go build ./...`、`go vet ./...`、`go test ./internal/agent ./internal/gateway ./cmd/super-agent -count=1`：全过；WebUI 内嵌 JS `node --check` 通过。
 
 ### 15.3 发布与生产升级
-- 待打 tag `v1.0.5` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `205726f` feat(ui): split main pane into conversation and trajectory views (stage 15) |
+| main CI | run `52056948751` success |
+| tag CI | run `52056954175` success（v1.0.5） |
+| Release | run `52056954179` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.5 （非 draft / 非 prerelease，`releases/latest` → v1.0.5；`007Agent-Win-Setup.exe` 61,530,664 B；`007Agent-Win-win64.zip` 61,233,041 B） |
+| 生产升级（2026-12-27 12:33） | `install\upgrade-rollback.ps1 -ServiceName super-agent -InstallDir X:\000777\sa007 -NewExe <v1.0.5 官方 exe> ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-123308`；新 exe 13,901,312 B / sha256 `139CB23B36471290A051C8AE4216CCCD1544B901B176F732CF4C27DE638EC5C2`；服务 RUNNING、6262 监听；`GET /` 200（100,484 B，含 `view-tabs` / `data-vtab="chat"` / `data-vtab="traj"` / `cleanUserText` / `AGENT-协作区` 标记）、`GET /sessions` 200；日志 `watchdog 105/105/0`、`registry probe 71/71/0`、`subagent ready: maxDepth=1 maxActive=8`；升级临时目录已删。 |
 
