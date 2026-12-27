@@ -611,5 +611,12 @@ Remove-Item Env:GOOS,Env:GOARCH
 - `go build ./...`、`go vet ./...`、`go test ./internal/agent ./internal/gateway ./cmd/super-agent ./internal/subagent -count=1`：全过；WebUI 内嵌 JS 通过 `node --check`。
 
 ### 14.3 发布与生产升级
-- 待打 tag `v1.0.4` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `9fec639` feat(ui): group sidebar sessions by workspace + pinned AGENT collaboration dock (stage 14) |
+| main CI | run `52055276201` success |
+| tag CI | run `52055281961` success（v1.0.4） |
+| Release | run `52055281978` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.4 （非 draft / 非 prerelease，`releases/latest` → v1.0.4；`007Agent-Win-Setup.exe` 61,522,474 B；`007Agent-Win-win64.zip` 61,225,998 B） |
+| 生产升级（2026-12-27 12:17） | `install\upgrade-rollback.ps1 -ServiceName super-agent -InstallDir X:\000777\sa007 -NewExe <v1.0.4 官方 exe> ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-121703`；新 exe 13,891,584 B / sha256 `F9868598159A1A2879BE78565DA5C7424B99F1CA7BC80B6822AE065CC17143E6`；服务 RUNNING、6262 监听；`GET /` 200（93,094 B，含 `AGENT-协作区` / `ws-agent-dock` / `sessGroupCollapsed` / `wsGroupHtml` 标记）、`GET /sessions` 200；日志 `watchdog 105/105/0`、`registry probe 71/71/0`、`subagent ready: maxDepth=1 maxActive=8`；升级临时目录已删。 |
 
