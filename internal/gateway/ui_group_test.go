@@ -57,6 +57,17 @@ func TestSidebarWorkspaceGroupingMarkup(t *testing.T) {
 			t.Fatalf("ui.html missing stage19 marker %q", want)
 		}
 	}
+	// 阶段 21：右上角工具配置箱按钮 + 弹窗 + 36 项检测/安装接口 + SSE 进度。
+	for _, want := range []string{
+		`id="btnToolbox"`, `id="toolboxPanel"`, `id="btnTbxInstallAll"`,
+		"loadToolbox", "installToolboxItem", "installToolboxMissing",
+		"/toolbox/check", "/toolbox/install", `type==="toolbox"`, "tbx-badge",
+		"一键补齐缺失（便携工具）", "工具配置箱",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("ui.html missing toolbox marker %q", want)
+		}
+	}
 	// 对话页不能再直接把整段任务书当用户消息显示。
 	if strings.Contains(html, "truncateText(r.task_text, 400)") {
 		t.Fatal("chat view still renders raw task_text as user message")

@@ -368,6 +368,38 @@ if (-not $SkipSmoke) {
       }
       Add-Check 'doctor CLI（Path 混合大小写）→ exit 0 / exec-probe 正常' $docCliOk $docDetail
 
+      # 4.1d 工具配置箱接口（阶段 21）：GET /toolbox/check → 200，36 项 / 6 分类
+      $r = Invoke-Http -Method 'GET' -Path '/toolbox/check'
+      $tbxHttpOk = $false
+      if ($r.Code -eq 200) {
+        try {
+          $tj = $r.Body | ConvertFrom-Json
+          $tbxHttpOk = ($tj.summary.total -eq 36) -and (@($tj.items).Count -eq 36) -and (@($tj.categories).Count -eq 6)
+        } catch { $tbxHttpOk = $false }
+      }
+      Add-Check 'GET /toolbox/check → 200（36 项 / 6 分类）' $tbxHttpOk ("status=$($r.Code)")
+
+      # 4.1e toolbox CLI（纯脚本检测）：toolbox check --json → exit 0 / 36 项
+      $tbxJson = Join-Path $tmp 'toolbox.json'
+      $tbxBat = Join-Path $tmp 'toolbox-check.cmd'
+      $tbxLines = @(
+        '@echo off'
+        ('set "WORKSPACE_DIR=' + $isoWs + '"')
+        ('"' + $verifyExe + '" toolbox check --json --data-dir "' + $isoData + '" > "' + $tbxJson + '" 2>nul')
+      )
+      [System.IO.File]::WriteAllLines($tbxBat, $tbxLines, (New-Object System.Text.UTF8Encoding($false)))
+      $ptbx = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList @('/c', $tbxBat) -Wait -PassThru -WindowStyle Hidden
+      $tbxCliOk = $false
+      $tbxDetail = "exit=$($ptbx.ExitCode)"
+      if (Test-Path $tbxJson) {
+        try {
+          $ctj = Get-Content $tbxJson -Raw -Encoding UTF8 | ConvertFrom-Json
+          $tbxCliOk = ($ptbx.ExitCode -eq 0) -and ($ctj.summary.total -eq 36) -and (@($ctj.items).Count -eq 36)
+          $tbxDetail += " total=$($ctj.summary.total) ok=$($ctj.summary.ok) missing=$($ctj.summary.missing)"
+        } catch { $tbxDetail += ' parse-error' }
+      }
+      Add-Check 'toolbox CLI check --json → exit 0 / 36 项' $tbxCliOk $tbxDetail
+
       # 4.2 GET /sessions
       $r = Invoke-Http -Method 'GET' -Path '/sessions'
       Add-Check 'GET /sessions → 200' ($r.Code -eq 200 -and $r.Body -match 'smoke-sess') ("status=$($r.Code) body=$($r.Body.Substring(0, [Math]::Min(120, $r.Body.Length)))")

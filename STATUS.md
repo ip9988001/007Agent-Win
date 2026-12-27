@@ -760,3 +760,31 @@ Remove-Item Env:GOOS,Env:GOARCH
 | 生产升级（2026-12-27 15:47） | `install\upgrade-rollback.ps1 ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-154741`；新 exe 14,111,232 B / sha256 `15683D7936D66CE0348F09CB02D9DB33503437317307C5CA15B065D2CDFD9BDA`；服务 RUNNING；`GET /` 200（111,871 B，含新文案「您的007已就绪！正在静候您的任何指令！」与 `.welcome-ready{...font-size:30px}`，旧文案已不存在）；`GET /env/doctor` 仍 `ok=true 正常 7 · 已修复 0 · 缺失 0 · 错误 0`；升级临时目录已删。 |
 | 本地验收 | `node --check` 两个脚本通过；`go test ./internal/gateway ./internal/agent ./cmd/super-agent -count=1` 全过；`verify-windows.ps1` 31 PASS / 0 FAIL。 |
 
+## 阶段 21：工具配置箱——36 个 Release 推荐工具检测 + 下载补全（v1.0.11，2026-12-27）
+
+### 21.1 改动
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/toolbox/manifest.json`（新） | 36 项内嵌清单（由本地备份 manifest.json 生成并核对 GitHub Release asset digest：36/36 SHA-256 与大小一致）：id、分类、cat_slug、标题/说明、kind（portable/library/installer/suite）、Release tag、资产名、原始文件名、大小、SHA-256、bins、verify_args、version_match、system_detect、bundle_of/bundle_bin。 |
+| `internal/toolbox/manifest.go`（新） | `Item` / `ItemStatus` / `Summary` / `Report` / `Event` / `InstallOptions` / `InstallResult` 类型与内嵌清单加载。 |
+| `internal/toolbox/manager.go`（新） | `NewManager(root)`、`Check(ctx)`（管理目录 → 套件包含 → 系统检测；状态 ok/ok_bundled/library/missing/broken/downloaded）、`Install(ctx, opts)`（指定 ids 或 AllMissing 补齐缺失/损坏的便携与库类；安装器类不参与一键补齐）、下载（进度 + SHA-256 校验 + 大小）、解压部署（外层 zip → 内层 zip/7z/rar；安装器类只保存安装包）、`BinDirs`/`Activate`（注入进程 PATH）。 |
+| `internal/toolbox/detect.go`（新） | 验活：版本命令（java/python/nasm/innoextract/gcc 等）+ 版本匹配、PE 头（MZ）检查、库/源码目录非空；系统检测：Ghidra（PATH 祖先 + 007 工具根目录 + Program Files）、Java 主版本 25/21（PATH + 常见 JDK 目录 + 工具根）、Python 3.11.9、7-Zip、VS Build Tools、Windows SDK/WDK（um/km）、Cheat Engine 7.4/7.7、SysinternalsSuite、PATH 通配匹配等。 |
+| `internal/toolbox/extract.go` / `extractor.go`（新） | 安全 zip 解压（防穿越/绝对路径、体积/文件数上限）；7zr/7z/7za/tar 查找；`ensureFull7z`：rar 时从 Release 的 `runtime-7zip` 资产（SHA-256 校验）用自带 7zr 解出完整 `7z.exe+7z.dll` 到 `<root>/.extractors/7z-full`（不运行安装器、不写注册表、无需管理员），支持 RAR 压缩；解压 7z/rar 失败回退。 |
+| `cmd/super-agent/toolbox_cmd.go`（新） | `super-agent toolbox check [--json]`、`install <id...> [--missing] [--json]`（纯脚本，不调模型；手动解析参数支持 id 与 flag 混排）。 |
+| `cmd/super-agent/toolbox_wire.go`（新） | 网关 `ToolboxView` 适配器：Check 实时检测 + Installing 标记；Install 后台执行 + 单任务互斥（重复启动返回中文错误）+ SSE 广播 `type=toolbox` 进度。 |
+| `cmd/super-agent/main.go` / `oneshot.go` | 启动时创建 `toolbox.NewManager(<dataDir>/tools_recommended)` 并 Activate，接网关 `SetToolboxView`；子命令分发 `toolbox`。 |
+| `internal/gateway/gateway.go` | `ToolboxView` 接口、`SetToolboxView`、`GET /toolbox/check`、`POST /toolbox/install`（400 中文错误）、`PublishToolboxEvent`（SSE `type=toolbox`）。 |
+| `internal/gateway/ui.html` | 右上角 `#btnToolbox`（⚙，title「工具配置箱」）；`#toolboxPanel` 弹窗：统计行、分类标签（全部/逆向/修改/游戏/编译/运环/系统）、每项状态徽章/说明/路径/验活详情、单项「下载安装/下载安装包」、「重新检测」、「一键补齐缺失（便携工具）」；SSE `type=toolbox` 更新进度并自动刷新；全黑主题适配徽章颜色。 |
+| 测试（新/改） | `internal/toolbox/toolbox_test.go`：默认清单 36 项/6 分类、zip 安装+验活+路径注入、安装器下载态、重复安装跳过、SHA 校验失败、zip-slip 拒绝、通配/相对路径查找、套件内包含 ok_bundled。`internal/gateway/toolbox_route_test.go`：routes + SSE。`ui_group_test.go`：阶段 21 UI 标记断言。`verify-windows.ps1`：新增 2 项（GET /toolbox/check、toolbox CLI check --json），共 33 项。 |
+
+### 21.2 本地验收
+- `go build ./...`、`go vet ./...`、`GOOS=linux go build ./...`、`go test ./... -count=1` 全过；两个内嵌 `<script>` `node --check` 通过。
+- `verify-windows.ps1`：**33 PASS / 0 FAIL**（`[VERIFY RESULT] PASS`）。
+- 真机摸底 CLI 检测：36 项中 `ok=2`（本机已装 `re-ghidra`、`re-jdk25`），其余 34 项 `missing`。
+- 真机实测下载安装（临时数据目录，Release 真实资产 + 代理）：`re-nasm`（zip+`nasm -v` 验活）、`re-innoextract`（`innoextract --version`）、`sys-procdump64`（单 exe）、`re-scylla` / `re-reclass`（rar：经 Release 7-Zip 安装包解出完整 7z 后解压）、`game-kiero` / `game-dumper7-dll`（库/源码状态）、`runtime-7zip`（安装器下载态）均成功，临时目录已清理。
+- 抓到一个调试期问题并已修：`toolbox install <ids> --data-dir` 因 Go flag 遇到位置参数停止解析而误写默认数据目录 → 改为手动解析参数支持混排（测试产生的默认目录 `tools_recommended` 已删）。
+
+### 21.3 发布与生产升级
+- 待打 tag `v1.0.11` / Release / 生产升级（记录随后补）。
+

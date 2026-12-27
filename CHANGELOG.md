@@ -2,6 +2,17 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.11] - 2026-12-27
+
+### Added
+- **工具配置箱（阶段 21）**：WebUI 右上角新增齿轮按钮 `⚙`（title「工具配置箱」），弹窗自动检测 Release 备份的 36 个推荐工具（逆向 11 / 修改 3 / 游戏 9 / 编译 5 / 运环 4 / 系统 4）：
+  - **纯脚本检测（不经过模型）**：新增 `internal/toolbox` 包 + 内嵌 `manifest.json`（36 项：Release tag、资产名、原始文件名、大小、SHA-256、类型、检测规则、验活参数）；检测顺序为 007 管理目录 → 系统已知位置/PATH（含 Ghidra、JDK25/21、7-Zip、VS Build Tools、Windows Kits、Cheat Engine、Sysinternals 等）→ 套件包含（SysinternalsSuite 内已有 procexp/procdump/Procmon 标为「随套件可用」）。
+  - **状态与验活**：`ok` 已部署可用 / `ok_bundled` 随套件可用 / `library` 库或源码已部署 / `missing` 未安装 / `broken` 异常 / `downloaded` 安装包已下载；能运行的跑版本命令（java/python/nasm/innoextract/gcc 等），其余按文件 + PE 头（MZ）校验；库/源码要求部署目录非空。
+  - **下载安装补全**：按固定 Release 资产 URL 下载并校 SHA-256；自动解外层 zip、内层 zip/7z/rar；rar 缺少系统 7-Zip 时用 007 自带 7zr 解出 Release 里 `runtime-7zip` 的完整 `7z.exe+7z.dll`（不运行安装器、不写注册表、不需要管理员）；便携/库类部署到 `<DataDir>\tools_recommended\<分类>\<id>` 并注入 PATH（可直接调用）；安装器类 6 项（jdk21、7-Zip、CE77、VS Build Tools、Windows SDK、WDK）只下载校验保存，提示需管理员/手动安装。
+  - **接口与 CLI**：`GET /toolbox/check`、`POST /toolbox/install`（ids / all_missing）；SSE `type=toolbox` 实时进度；`super-agent toolbox check [--json]`、`super-agent toolbox install <id...> [--missing] [--json]`。
+  - **UI**：工具配置箱弹窗含统计（共 36 项 · 可用 · 库/源码 · 已下载安装包 · 缺失 · 异常）、分类标签（全部/逆向/修改/游戏/编译/运环/系统）、每项状态徽章/路径/验活详情、单项「下载安装/下载安装包」、底部「重新检测」与「一键补齐缺失（便携工具）」（不含安装器类）。
+- 测试：`internal/toolbox/toolbox_test.go`（默认清单 36/6 分类、zip 安装与验活、安装器下载态、SHA 校验失败、zip-slip、通配/相对路径查找、套件内包含识别）；`internal/gateway/toolbox_route_test.go`（检测/安装/空参数/报错/SSE 事件）；`ui_group_test.go` 增加阶段 21 标记断言；`verify-windows.ps1` 新增 GET /toolbox/check 与 toolbox CLI 检查（共 33 项）。
+
 ## [v1.0.10] - 2026-12-27
 
 ### Changed

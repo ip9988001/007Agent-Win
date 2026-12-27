@@ -158,6 +158,15 @@ type SubagentView interface {
 	GroupInterrupt(rootID, memberID string) (any, error)
 }
 
+// ToolboxView 是「工具配置箱」视图（阶段 21，main 启动时接 toolbox 适配器）：
+// 检测 Release 备份的 36 个推荐工具是否已部署/可调用，并按需下载补装。
+type ToolboxView interface {
+	// Check 返回 36 项检测报告（GET /toolbox/check）。
+	Check() any
+	// Install 启动后台安装：ids 指定工具；allMissing=true 补齐缺失的便携/库类工具。
+	Install(ids []string, allMissing bool) error
+}
+
 // EnvView 是环境自检 / 自动修复视图（阶段 17，main 启动时接 toolenv 适配器）。
 type EnvView interface {
 	// Doctor 返回当前环境自检报告（不下载；GET /env/doctor）。
@@ -196,6 +205,7 @@ type Gateway struct {
 	settings  SettingsView // 白名单配置读写
 	subagents SubagentView // 协作群聊（阶段 13）；nil 时 /groups 返回 404
 	env       EnvView      // 环境自检/自动修复（阶段 17）；nil 时 /env/* 返回 404
+	toolbox   ToolboxView  // 工具配置箱（阶段 21）；nil 时 /toolbox/* 返回 404
 	events    *eventBus    // 任务开始/结束事件（SSE）
 
 	stop chan struct{}
@@ -222,6 +232,9 @@ func (g *Gateway) SetSubagentView(v SubagentView) { g.subagents = v }
 
 // SetEnvView 注入环境自检/修复视图（main 启动时接 toolenv 适配器）。
 func (g *Gateway) SetEnvView(v EnvView) { g.env = v }
+
+// SetToolboxView 注入工具配置箱视图（main 启动时接 toolbox 适配器）。
+func (g *Gateway) SetToolboxView(v ToolboxView) { g.toolbox = v }
 
 // Submit 把一条任务信封直接推进网关队列（等价于 POST /wake 的入队段）：
 // 子智能体结算唤醒父任务、群聊发给主智能体都用它，复用同一套防抖/车道/持久化。
@@ -357,6 +370,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost && r.URL.Path == "/env/repair" {
 		g.serveEnvRepair(w, r)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/toolbox/check" {
+		g.serveToolboxCheck(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/toolbox/install" {
+		g.serveToolboxInstall(w, r)
 		return
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/assets/") {
@@ -1279,6 +1300,63 @@ func (g *Gateway) serveEnvRepair(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if err := g.env.Repair(); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "started": true})
+}
+
+// PublishToolboxEvent 广播一条工具配置箱进度事件（SSE type=toolbox）。
+func (g *Gateway) PublishToolboxEvent(ev map[string]any) {
+	if g.events == nil || ev == nil {
+		return
+	}
+	cp := make(map[string]any, len(ev)+1)
+	for k, v := range ev {
+		cp[k] = v
+	}
+	cp["type"] = "toolbox"
+	msg, err := json.Marshal(cp)
+	if err != nil {
+		return
+	}
+	g.events.publish(msg)
+}
+
+// serveToolboxCheck 返回 36 项推荐工具的检测报告（GET /toolbox/check）。
+func (g *Gateway) serveToolboxCheck(w http.ResponseWriter, r *http.Request) {
+	if g.toolbox == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(g.toolbox.Check())
+}
+
+// serveToolboxInstall 启动下载/部署任务（POST /toolbox/install）：
+// body {"ids":["re-ghidra"],"all_missing":false}。
+func (g *Gateway) serveToolboxInstall(w http.ResponseWriter, r *http.Request) {
+	if g.toolbox == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	var body struct {
+		IDs        []string `json:"ids"`
+		AllMissing bool     `json:"all_missing"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "请求 JSON 无效"})
+		return
+	}
+	if len(body.IDs) == 0 && !body.AllMissing {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "请选择要安装的工具，或使用一键补齐"})
+		return
+	}
+	if err := g.toolbox.Install(body.IDs, body.AllMissing); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
 		return

@@ -31,6 +31,8 @@ func dispatchOneShot(cmd string, args []string, dataDirFlag string) bool {
 	switch strings.ToLower(strings.TrimSpace(cmd)) {
 	case "doctor":
 		runDoctorCmd(args, dataDirFlag)
+	case "toolbox":
+		runToolboxCmd(args, dataDirFlag)
 	case "ledger-backup":
 		runLedgerBackupCmd(args, dataDirFlag)
 	case "refine-run":

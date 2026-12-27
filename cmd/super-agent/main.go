@@ -42,6 +42,7 @@ import (
 	"007-super-agent/internal/selfevolve"
 	"007-super-agent/internal/subagent"
 	"007-super-agent/internal/sysenv"
+	"007-super-agent/internal/toolbox"
 	"007-super-agent/internal/toolenv"
 	"007-super-agent/internal/triage"
 	"007-super-agent/internal/watchdog"
@@ -603,6 +604,10 @@ func runDaemon(ctx context.Context, shadowFlag bool, dataDirFlag, listenFlag str
 	}
 	envMgr.Activate()
 	ex.ToolEnv = envMgr
+	// 阶段 21：工具配置箱（Release 备份的 36 个推荐工具检测 + 下载部署，不经过模型）。
+	tbxMgr := toolbox.NewManager(filepath.Join(dataDir, "tools_recommended"))
+	tbxMgr.Activate()
+	log.Printf("toolbox ready: root=%s items=%d", tbxMgr.Root, len(tbxMgr.Items))
 	log.Printf("executor ready (toolenv root=%s)", envMgr.Root)
 
 	wd := watchdog.New(led, dbPath, nil)
@@ -772,6 +777,9 @@ func runDaemon(ctx context.Context, shadowFlag bool, dataDirFlag, listenFlag str
 		gw.PublishEnvEvent(ev)
 	})
 	gw.SetEnvView(envRepairView)
+	gw.SetToolboxView(newToolboxView(tbxMgr, func(ev map[string]any) {
+		gw.PublishToolboxEvent(ev)
+	}))
 	ex.OnEnvEvent = func(taskID string, ev toolenv.Event) {
 		gw.PublishEnvEvent(envEventMap(ev))
 	}

@@ -238,6 +238,18 @@ WebUI 左侧会话列表对齐 DSH 的工作区视图：
   - 优先级：执行中 > 报错 > 未读 > 已读；打开会话、结果到达时正在看当前会话、切回标签页，都会自动标记已读（`POST /sessions/<key>/read`）。
 - **新会话欢迎页**：空会话/新会话显示 007 Logo、自我介绍欢迎语、按类别罗列的完整能力清单（含破甲/全能力模式），以及红黄绿循环变色、逐字出现消失的「您的007已就绪！正在静候您的任何指令！」（30px 大字）。
 
+## 工具配置箱（v1.0.11）
+
+WebUI 右上角齿轮按钮 `⚙` →「工具配置箱」（纯脚本功能，不经过模型）：
+- 自动检测 Release 备份的 **36 个推荐工具**（逆向 11 / 修改 3 / 游戏 9 / 编译 5 / 运环 4 / 系统 4）是否已部署、是否可正常调用：
+  - 已部署且可调用 / 随套件可用（如 SysinternalsSuite 内含的 Process Explorer / ProcDump / Process Monitor）/ 库或源码已部署 / 未安装 / 异常 / 安装包已下载。
+  - 检测位置：007 管理目录 `<DataDir>\tools_recommended\<分类>\<id>`、系统已装目录/PATH（含 Ghidra、JDK25/21、7-Zip、VS Build Tools、Windows SDK/WDK、Cheat Engine、Sysinternals 等）、已有工具根目录。
+  - 验活：能跑的跑版本命令（java/python/nasm/innoextract/gcc 等）；其余按文件存在 + PE 头（MZ）校验；库/源码检查部署目录非空。
+- 缺失项可单项「下载安装」或「一键补齐缺失（便携工具）」：按 Release 资产下载并校 SHA-256 → 自动解压（zip / 7z / rar）→ 部署到 `<DataDir>\tools_recommended\<分类>\<id>` → 验活 → 注入 007 进程 PATH 可直接调用。
+- **安装器类**（JDK 21、7-Zip、Cheat Engine 7.7、VS Build Tools、Windows SDK、WDK 共 6 项）只下载并校验安装包到管理目录，提示需管理员/手动安装。
+- CLI（可脚本化）：`super-agent toolbox check [--json]`；`super-agent toolbox install <id...> [--missing] [--json]`。
+- 接口：`GET /toolbox/check`；`POST /toolbox/install`（`{"ids":[...]}` 或 `{"all_missing":true}`）；SSE `type=toolbox` 实时进度。
+
 ## 仓库结构
 
 ```
