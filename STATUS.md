@@ -751,5 +751,12 @@ Remove-Item Env:GOOS,Env:GOARCH
 - 测试：`internal/gateway/ui_group_test.go` 更新文案与 `font-size:30px` 断言。
 
 ### 20.1 发布与生产升级
-- 待打 tag `v1.0.10` / Release / 生产升级（记录随后补）。
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `0a1583a` feat(ui): enlarge welcome readiness text and update copy (stage 20) |
+| tag CI | run `52076452766` success；main CI run `52076445540` 首跑 windows 偶发既有 `TestSweepStale` 抖动 → rerun success |
+| Release | run `52076452773` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.10 （Latest；`007Agent-Win-Setup.exe` 61,666,621 B；`007Agent-Win-win64.zip` 61,369,879 B） |
+| 生产升级（2026-12-27 15:47） | `install\upgrade-rollback.ps1 ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-154741`；新 exe 14,111,232 B / sha256 `15683D7936D66CE0348F09CB02D9DB33503437317307C5CA15B065D2CDFD9BDA`；服务 RUNNING；`GET /` 200（111,871 B，含新文案「您的007已就绪！正在静候您的任何指令！」与 `.welcome-ready{...font-size:30px}`，旧文案已不存在）；`GET /env/doctor` 仍 `ok=true 正常 7 · 已修复 0 · 缺失 0 · 错误 0`；升级临时目录已删。 |
+| 本地验收 | `node --check` 两个脚本通过；`go test ./internal/gateway ./internal/agent ./cmd/super-agent -count=1` 全过；`verify-windows.ps1` 31 PASS / 0 FAIL。 |
 
