@@ -620,3 +620,21 @@ Remove-Item Env:GOOS,Env:GOARCH
 | Release | run `52055281978` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.4 （非 draft / 非 prerelease，`releases/latest` → v1.0.4；`007Agent-Win-Setup.exe` 61,522,474 B；`007Agent-Win-win64.zip` 61,225,998 B） |
 | 生产升级（2026-12-27 12:17） | `install\upgrade-rollback.ps1 -ServiceName super-agent -InstallDir X:\000777\sa007 -NewExe <v1.0.4 官方 exe> ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-121703`；新 exe 13,891,584 B / sha256 `F9868598159A1A2879BE78565DA5C7424B99F1CA7BC80B6822AE065CC17143E6`；服务 RUNNING、6262 监听；`GET /` 200（93,094 B，含 `AGENT-协作区` / `ws-agent-dock` / `sessGroupCollapsed` / `wsGroupHtml` 标记）、`GET /sessions` 200；日志 `watchdog 105/105/0`、`registry probe 71/71/0`、`subagent ready: maxDepth=1 maxActive=8`；升级临时目录已删。 |
 
+## 阶段 15：主消息区「对话 / 轨迹」双视图（v1.0.5，2026-12-27）
+
+目标：对齐 DSH 把主消息区分成「对话」（干净的用户原话 + 007 最终回复气泡）与「轨迹」（任务书、工具步骤时间线、最终输出折叠），解决 007 消息区把整段任务书/工具步骤混在一起导致看不懂的问题。
+
+### 15.1 改动
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/agent/session_view.go` | `SessionRoundView` 新增 `OriginalText`（`json:"original_text"`）：`SessionDetail` 从 `artifacts/<taskID>/original.txt` 读取任务书改写前的用户原话（taskID 路径安全校验、UTF-8 校验、≤4000 字）。 |
+| `internal/gateway/ui.html` | 中心区新增页签「对话 / 轨迹」（`.view-tabs`、localStorage `viewTab`）；对话页 `cleanUserText`（original_text 优先，回退解析 `【原话】`）+ 用户气泡 + 007 助手气泡（Markdown、状态、费用/token、复制/查看轨迹/产物/协作群）+ 运行中一行提示（`updateChatRunning`）；轨迹页任务书折叠 + 工具步骤时间线 + 最终输出折叠 + 费用与操作；`renderStream` 按页签渲染并保持时间线/产物/协作群交互。 |
+| 测试（追加） | `internal/agent/session_workspace_test.go` 新增 original_text 用例；`internal/gateway/ui_group_test.go` 新增双视图标记断言（含「对话页不再直接把 task_text 当用户消息」）。 |
+
+### 15.2 验收（本地）
+- `go build ./...`、`go vet ./...`、`go test ./internal/agent ./internal/gateway ./cmd/super-agent -count=1`：全过；WebUI 内嵌 JS `node --check` 通过。
+
+### 15.3 发布与生产升级
+- 待打 tag `v1.0.5` / Release / 生产升级（记录随后补）。
+

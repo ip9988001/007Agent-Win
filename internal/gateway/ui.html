@@ -63,6 +63,39 @@
   .ws-agent-dock .ws-ico{color:var(--accent-strong)}
   .ws-agent-dock .ws-empty{color:var(--text-muted)}
   .sess .meta .tag{font-size:10.5px;color:var(--text-muted)}
+
+  /* —— 对话 / 轨迹 视图切换（对齐 DSH）—— */
+  .view-tabs{display:flex;align-items:center;gap:24px;padding:0 16px;border-bottom:1px solid var(--border-soft);
+    background:var(--bg-surface);flex:0 0 auto}
+  .vtab{padding:9px 2px 8px;font-size:14px;color:var(--text-muted);cursor:pointer;
+    border-bottom:2px solid transparent;margin-bottom:-1px;user-select:none;font-weight:500}
+  .vtab:hover{color:var(--text-deep)}
+  .vtab.on{color:var(--accent-deep);border-bottom-color:var(--accent);font-weight:700}
+  .chat-round{margin-bottom:2px}
+  .msg.assistant{display:flex;gap:9px;align-items:flex-start;margin:4px 0 16px}
+  .msg.assistant .avatar{width:28px;height:28px;border-radius:8px;flex:0 0 auto;
+    background:url(/assets/007-icon-192.png) center/cover no-repeat, var(--accent-wash);
+    border:1px solid var(--accent-soft)}
+  .msg.assistant .abody{flex:1;min-width:0}
+  .msg.assistant .ahead{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-muted);margin-bottom:3px}
+  .msg.assistant .ahead b{color:var(--text-deep);font-size:12.5px}
+  .msg.assistant .abubble{border:1px solid var(--border-soft);background:var(--bg-card);
+    border-radius:4px 14px 14px 14px;padding:9px 12px;font-size:14px;line-height:1.7;
+    white-space:normal;word-break:break-word}
+  .msg.assistant .abubble .md p:last-child{margin-bottom:0}
+  .msg.assistant .afoot{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:11.5px;
+    color:var(--text-muted);flex-wrap:wrap}
+  .msg.assistant .afoot .sp{flex:1}
+  .msg.assistant .afoot button{font-size:11.5px;padding:2px 8px;border-radius:7px}
+  .chat-running{margin:2px 0 12px}
+  .traj-block{border:1px solid var(--border-soft);background:var(--bg-card);border-radius:10px;
+    margin:8px 12px;overflow:hidden}
+  .traj-block summary{cursor:pointer;padding:6px 10px;font-size:12px;color:var(--text-soft);
+    background:var(--bg-surface);border-bottom:1px solid var(--border-soft)}
+  .traj-pre{margin:0;padding:8px 10px;font:11.5px/1.5 var(--mono);color:var(--text-soft);
+    white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto}
+  .traj-body{padding:8px 12px}
+  .round .rh .hint{white-space:nowrap}
   .group-h{font-size:12px;color:var(--text-muted);padding:9px 12px 4px;display:flex;align-items:center;gap:6px}
   .group-h i{width:6px;height:6px;border-radius:50%;background:var(--accent-soft);display:inline-block}
   .sess{padding:8px 12px;border-bottom:1px solid var(--border-soft);cursor:pointer}
@@ -470,6 +503,10 @@
     <div class="side-resize" id="resize"></div>
   </aside>
   <section class="center">
+    <div class="view-tabs" id="viewTabs">
+      <div class="vtab on" data-vtab="chat">对话</div>
+      <div class="vtab" data-vtab="traj">轨迹</div>
+    </div>
     <div class="stream" id="stream"><div class="empty"><img class="empty-logo" src="/assets/007-logo-stacked-title.png" alt="007 Agent"><div>左侧选一个会话，或在下面直接发任务</div></div></div>
   </section>
   <aside id="rail">
@@ -596,10 +633,11 @@ function runningMarkup(){
 }
 function renderRunning(){
   const panel = $("runPanel");
-  if(!S.running){ panel.classList.remove("on"); panel.innerHTML=""; return; }
+  if(!S.running){ panel.classList.remove("on"); panel.innerHTML=""; renderInlineRunning(); updateChatRunning(); return; }
   panel.classList.add("on");
   panel.innerHTML = runningMarkup();
   renderInlineRunning();
+  updateChatRunning();
   panel.querySelectorAll(".run-step").forEach(el=>{
     el.onclick = async ()=>{
       const t = el.dataset.task, n = el.dataset.iter, f = el.dataset.file;
@@ -873,78 +911,183 @@ async function loadDetail(){
   }
 }
 
-function renderStream(){
-  const box = $("stream"), d = S.detail;
-  const key = JSON.stringify(d&&d.rounds) + "|" + (S.pending?("p"+S.pending.ts):"");
-  if(key === S.detailKey){ return; }   // 数据没变：不重建，保留展开的步骤/产物
-  S.detailKey = key;
-  if(!d||!d.rounds||!d.rounds.length){ box.innerHTML='<div class="empty">这个会话还没有任务</div>'; return; }
-  const rounds = d.rounds;
-  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  box.innerHTML = rounds.map((r,i)=>`
-    <div class="msg user"><div class="bubble"><span class="ubody" data-uid="${esc(r.task_id)}">${esc(truncateText(r.task_text, 400))}</span>${r.task_text && r.task_text.length>400?'<button class="foldbtn" data-expand-user="'+esc(r.task_id)+'">展开全文（'+r.task_text.length+' 字）</button>':''}</div>
-      <div class="uacts"><button class="iconbtn" data-copy-user="${esc(r.task_id)}" title="复制这条消息">⧉</button></div>
-      <div class="time">${fmtClock(r.ts)}</div></div>
-    <div class="round" data-task="${esc(r.task_id)}">
+// —— 对话 / 轨迹 视图切换（对齐 DSH）——
+function initViewTabs(){
+  let saved = "chat";
+  try { saved = localStorage.getItem("viewTab") === "traj" ? "traj" : "chat"; } catch(e){}
+  S.viewTab = saved;
+  document.querySelectorAll(".vtab").forEach(el=>{
+    el.classList.toggle("on", el.dataset.vtab === S.viewTab);
+    el.onclick = ()=> setViewTab(el.dataset.vtab);
+  });
+}
+function setViewTab(t){
+  S.viewTab = (t === "traj") ? "traj" : "chat";
+  try { localStorage.setItem("viewTab", S.viewTab); } catch(e){}
+  document.querySelectorAll(".vtab").forEach(el=>el.classList.toggle("on", el.dataset.vtab === S.viewTab));
+  S.detailKey = null;
+  renderStream();
+}
+// cleanUserText：对话页显示用户原话（original_text 优先；旧数据回退从任务书里取【原话】）。
+function cleanUserText(r){
+  if(r && r.original_text && String(r.original_text).trim()) return String(r.original_text).trim();
+  const t = (r && r.task_text) ? String(r.task_text) : "";
+  const m = t.match(/【原话】\s*\n([\s\S]*?)(?:\n\s*相关记忆摘要|\n\s*【|$)/);
+  if(m && m[1].trim()) return m[1].trim();
+  const tm = t.match(/^【任务书】[^\n]*\n任务：([^\n]*)/m);
+  if(tm && tm[1].trim()) return tm[1].trim();
+  return t;
+}
+function renderChatHtml(rounds){
+  return rounds.map(r=>{
+    const u = cleanUserText(r);
+    const uShort = truncateText(u, 1200);
+    return `<div class="chat-round" data-chat-task="${esc(r.task_id)}">
+      <div class="msg user"><div class="bubble"><span class="ubody" data-uid="${esc(r.task_id)}">${esc(uShort)}</span>${u.length>1200?`<button class="foldbtn" data-expand-user="${esc(r.task_id)}">展开全文（${u.length} 字）</button>`:""}</div>
+        <div class="uacts"><button class="iconbtn" data-copy-user="${esc(r.task_id)}" title="复制这条消息">⧉</button></div>
+        <div class="time">${fmtClock(r.ts)}</div></div>
+      <div class="msg assistant">
+        <div class="avatar" title="007"></div>
+        <div class="abody">
+          <div class="ahead"><b>007</b><span class="dot ${dot(r.status)}"></span><span>${esc(r.status)}</span><span>${fmtClock(r.ts)}</span></div>
+          <div class="abubble md">${renderMarkdown(r.reply||"（无回复）")}</div>
+          <div class="afoot">
+            <span>${money(r.cost_cny_milli)}</span><span>${r.tokens_in}+${r.tokens_out} tok</span><span class="sp"></span>
+            <button class="iconbtn" data-copy-asst="${esc(r.task_id)}">复制</button>
+            <button class="iconbtn" data-chat-act="traj" data-task="${esc(r.task_id)}">查看轨迹</button>
+            <button class="iconbtn" data-chat-act="files" data-task="${esc(r.task_id)}">产物</button>
+            <button class="iconbtn" data-chat-act="group" data-task="${esc(r.task_id)}">协作群</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }).join("");
+}
+function renderTrajHtml(rounds){
+  return rounds.map(r=>{
+    const u = cleanUserText(r);
+    return `<div class="round" data-task="${esc(r.task_id)}">
       <div class="rh"><span class="dot ${dot(r.status)}"></span>
-        <span class="task">${esc(r.title||firstLine(r.task_text)||r.task_id)}</span>
+        <span class="task">${esc(r.title||firstLine(u)||r.task_id)}</span>
         <span class="hint">${esc(r.status)}</span>
         <span class="hint">${fmtClock(r.ts)}</span></div>
-      <div class="body reply md">${renderMarkdown(r.reply||"（无回复）")}</div>
+      <div class="traj-block"><details><summary>任务书 / 输入（原话：${esc(truncateText(u,80))}）</summary><pre class="traj-pre">${esc(r.task_text||u)}</pre></details></div>
       <div class="timeline" data-task="${esc(r.task_id)}"></div>
+      <div class="traj-block"><details><summary>最终输出（点击展开）</summary><div class="traj-body md">${renderMarkdown(r.reply||"（无回复）")}</div></details></div>
       <div class="foot">
         <span>${money(r.cost_cny_milli)}</span><span>${r.tokens_in}+${r.tokens_out} tok</span>
         <span class="sp"></span>
-        <button data-copy="${esc(r.task_id)}">复制</button><button data-act="steps">步骤</button><button data-act="files">产物</button><button data-act="group">协作群</button>
+        <button data-copy-asst="${esc(r.task_id)}">复制</button><button data-act="steps">步骤</button><button data-act="files">产物</button><button data-act="group">协作群</button>
       </div>
       <div class="pane"></div>
-    </div>`).join("");
-  box.querySelectorAll(".round .foot button[data-act]").forEach(b=>b.onclick=()=>{
-    const task = b.closest(".round").dataset.task;
-    const tab = b.dataset.act === "steps" ? "steps" : (b.dataset.act === "group" ? "group" : "files");
-    openRail(task, tab);
-  });
+    </div>`;
+  }).join("");
+}
+// updateChatRunning：对话页只显示「正在执行 + 当前动作」一行，不铺开工具细节。
+function updateChatRunning(){
+  const stream = $("stream");
+  if(!stream) return;
+  let el = document.getElementById("chatRunInline");
+  if(!S.running || (S.viewTab||"chat") !== "chat"){ if(el) el.remove(); return; }
+  if(!el){ el = document.createElement("div"); el.id = "chatRunInline"; stream.appendChild(el); }
+  const steps = S.running.steps || [];
+  const st = steps.length ? steps[steps.length-1] : null;
+  let desc = "准备中…";
+  if(st){
+    if(st.kind === "think") desc = "思考中…";
+    else {
+      const a = actionOf(st.tool_id || "");
+      desc = a[1] + (st.command ? (" · " + truncateText(st.command, 70)) : "");
+    }
+  }
+  el.innerHTML = `<div class="running chat-running"><span class="radar"></span>
+    <div class="running-box"><div class="title">007 正在执行<span class="dots"></span></div>
+    <div class="step-line">${esc(desc)}</div></div></div>`;
+  if(stream.scrollHeight - stream.scrollTop - stream.clientHeight < 120) stream.scrollTop = stream.scrollHeight;
+}
+function renderStream(){
+  const box = $("stream"), d = S.detail;
+  const tab = (S.viewTab === "traj") ? "traj" : "chat";
+  if(!S.current){
+    box.innerHTML = '<div class="empty"><img class="empty-logo" src="/assets/007-logo-stacked-title.png" alt="007 Agent"><div>左侧选一个会话，或在下面直接发任务</div></div>';
+    return;
+  }
+  const key = tab + "|" + JSON.stringify(d&&d.rounds) + "|" + (S.pending?("p"+S.pending.ts):"") + "|" + (S.running?("r"+S.running.taskId):"");
+  if(key === S.detailKey){ return; }   // 数据没变：不重建，保留展开的步骤/产物
+  S.detailKey = key;
+  if(!d||!d.rounds||!d.rounds.length){
+    box.innerHTML = tab==="chat"
+      ? '<div class="empty"><img class="empty-logo" src="/assets/007-logo-stacked-title.png" alt="007 Agent"><div>这个会话还没有消息</div></div>'
+      : '<div class="empty">这个会话还没有执行轨迹</div>';
+    if(tab==="traj"){ box.insertAdjacentHTML("beforeend", '<div id="runInline"></div>'); renderInlineRunning(); }
+    return;
+  }
+  const rounds = d.rounds;
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.innerHTML = tab === "chat" ? renderChatHtml(rounds) : renderTrajHtml(rounds);
   bindCodeCopy(box); bindLightbox(box);
-  box.querySelectorAll(".reply pre.md-code").forEach(pre=>{
+  box.querySelectorAll(".md pre.md-code").forEach(pre=>{
     if(pre.dataset.folded) return;
     pre.dataset.folded="1";
     const text=pre.textContent||"";
     pre.textContent="";
     renderFold(pre, text, 30);
   });
-  // 用户消息：复制（复制全文，不复制截断文本）
-  S.texts = S.texts || {};
-  rounds.forEach(r=>{ S.texts[r.task_id] = r.task_text || ""; });
+  // 用户消息：复制（复制原话全文）
   box.querySelectorAll("[data-copy-user]").forEach(b=>b.onclick=()=>{
-    const t = S.texts[b.dataset.copyUser] || "";
-    copyText(t, b);
+    const rr = rounds.find(x=>x.task_id===b.dataset.copyUser);
+    copyText(rr ? cleanUserText(rr) : "", b);
   });
   box.querySelectorAll("[data-expand-user]").forEach(b=>b.onclick=()=>{
     const id=b.dataset.expandUser, span=box.querySelector('[data-uid="'+id+'"]');
     if(!span) return;
-    const full=S.texts[id]||"";
+    const rr = rounds.find(x=>x.task_id===id);
+    const full = rr ? cleanUserText(rr) : "";
     const open=span.dataset.open==="1";
-    span.textContent = open ? truncateText(full,400) : full;
+    span.textContent = open ? truncateText(full,1200) : full;
     span.dataset.open = open ? "0" : "1";
     b.textContent = open ? ("展开全文（"+full.length+" 字）") : "收起";
   });
-  // 已完成轮次：内联动作时间线（按需拉取，不塞进侧栏）
+  // 复制助手回复（两种视图共用）
+  box.querySelectorAll("[data-copy-asst]").forEach(b=>b.onclick=(e)=>{
+    e.stopPropagation();
+    const r = rounds.find(x=>x.task_id===b.dataset.copyAsst);
+    if(r && navigator.clipboard) navigator.clipboard.writeText(r.reply||"").then(()=>{ b.textContent="已复制"; setTimeout(()=>b.textContent="复制",1200); });
+  });
+  // 轨迹页脚动作
+  box.querySelectorAll(".round .foot button[data-act]").forEach(b=>b.onclick=()=>{
+    const task = b.closest(".round").dataset.task;
+    const at = b.dataset.act === "steps" ? "steps" : (b.dataset.act === "group" ? "group" : "files");
+    openRail(task, at);
+  });
+  // 对话页脚动作：查看轨迹 / 产物 / 协作群
+  box.querySelectorAll("[data-chat-act]").forEach(b=>b.onclick=()=>{
+    const task = b.dataset.task, act = b.dataset.chatAct;
+    if(act === "traj"){
+      setViewTab("traj");
+      requestAnimationFrame(()=>{
+        const el = Array.from(document.querySelectorAll(".round")).find(x=>x.dataset.task===task);
+        if(el && el.scrollIntoView) el.scrollIntoView({block:"start", behavior:"smooth"});
+      });
+      return;
+    }
+    openRail(task, act === "group" ? "group" : "files");
+  });
+  // 轨迹页：内联动作时间线（按需拉取，不塞进侧栏）
   const tlAll = box.querySelectorAll(".timeline[data-task]");
   tlAll.forEach((el,i)=>{ if(i >= tlAll.length-12) loadTimeline(el); });
-  // 运行中：底部内联时间线
-  box.insertAdjacentHTML("beforeend", '<div id="runInline"></div>');
-  renderInlineRunning();
+  if(tab === "traj"){
+    box.insertAdjacentHTML("beforeend", '<div id="runInline"></div>');
+    renderInlineRunning();
+  } else {
+    updateChatRunning();
+  }
   if(S.pending){
     box.insertAdjacentHTML("beforeend", `<div class="msg user pending">
       <div class="bubble">${esc(truncateText(S.pending.text, 500))}</div>
       <div class="time">${fmtClock(new Date(S.pending.ts).toISOString())} · 执行中</div></div>`);
   }
-  box.querySelectorAll(".round [data-copy]").forEach(b=>b.onclick=(e)=>{
-    e.stopPropagation();
-    const r = d.rounds.find(x=>x.task_id===b.dataset.copy);
-    if(r && navigator.clipboard) navigator.clipboard.writeText(r.reply||"").then(()=>{ b.textContent="已复制"; setTimeout(()=>b.textContent="复制",1200); });
-  });
-  if(nearBottom) box.scrollTop = box.scrollHeight;
+  if(nearBottom || S.pending) box.scrollTop = box.scrollHeight;
 }
 
 async function togglePane(btn){
@@ -1218,6 +1361,7 @@ function initEvents(){
 async function boot(){
   initSidebar();
   initRail();
+  initViewTabs();
   await loadSessions(); await loadAccount();
   if(S.sessions.length) await openSession(S.sessions[0].key);
   initEvents();

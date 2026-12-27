@@ -17,6 +17,20 @@ func TestSidebarWorkspaceGroupingMarkup(t *testing.T) {
 			t.Fatalf("ui.html missing %q", want)
 		}
 	}
+	// 对话 / 轨迹 双视图（对齐 DSH）：页签、渲染函数、原话提取与运行中气泡。
+	for _, want := range []string{
+		`data-vtab="chat"`, `data-vtab="traj"`, `>对话<`, `>轨迹<`,
+		"initViewTabs", "setViewTab", "renderChatHtml", "renderTrajHtml",
+		"cleanUserText", "original_text", "updateChatRunning", "data-chat-act",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("ui.html missing view-tab marker %q", want)
+		}
+	}
+	// 对话页不能再直接把整段任务书当用户消息显示。
+	if strings.Contains(html, "truncateText(r.task_text, 400)") {
+		t.Fatal("chat view still renders raw task_text as user message")
+	}
 	// AGENT-协作区 必须在渲染模板里位于工作区滚动区之后（置底）。
 	start := strings.Index(html, "box.innerHTML = ")
 	if start < 0 {

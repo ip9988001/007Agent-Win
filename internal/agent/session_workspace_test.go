@@ -1,8 +1,51 @@
 package agent
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+// TestSessionDetailOriginalText：对话页显示用户原话 —— SessionDetail 从
+// artifacts/<taskID>/original.txt 读出原文放进 OriginalText；缺文件时为空（前端回退解析【原话】）。
+func TestSessionDetailOriginalText(t *testing.T) {
+	dir := t.TempDir()
+	s := NewSessionStore(dir)
+	taskID := "t-orig"
+	if err := os.MkdirAll(filepath.Join(dir, "artifacts", taskID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "artifacts", taskID, "original.txt"), []byte("帮我看看这个目录\n第二行"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordRound("ui-x", SessionRound{
+		TaskID: taskID, TaskText: "【任务书】\n任务：帮我看目录\n\n【原话】\n帮我看看这个目录\n第二行",
+		Reply: "完成", Status: "done",
+	}); err != nil {
+		t.Fatalf("RecordRound: %v", err)
+	}
+	d := s.SessionDetail("ui-x", 5).(SessionDetailView)
+	if len(d.Rounds) != 1 {
+		t.Fatalf("rounds = %d", len(d.Rounds))
+	}
+	if got := d.Rounds[0].OriginalText; got != "帮我看看这个目录\n第二行" {
+		t.Fatalf("OriginalText = %q", got)
+	}
+	// 没有 original.txt 的任务：字段为空，不报错。
+	if err := s.RecordRound("ui-x", SessionRound{TaskID: "t-missing", TaskText: "【任务书】\n任务：旧", Reply: "ok", Status: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	d = s.SessionDetail("ui-x", 5).(SessionDetailView)
+	for _, r := range d.Rounds {
+		if r.TaskID == "t-missing" && r.OriginalText != "" {
+			t.Fatalf("missing original should be empty: %q", r.OriginalText)
+		}
+	}
+	// 路径穿越式 taskID 不读盘。
+	if got := s.originalTaskText(`..\..\secret`); got != "" {
+		t.Fatalf("traversal taskID should return empty, got %q", got)
+	}
+}
 
 // TestSessionWorkspaceGroupingFields：会话工作目录字段用于 WebUI 左侧按工作区分组；
 // 旧会话没有 workspace 时回落 DefaultWorkspace；子会话保留 origin=subagent。

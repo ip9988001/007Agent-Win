@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // SessionBrief 是会话列表的一条（gateway GET /sessions 用）。
@@ -51,12 +52,15 @@ func (s *SessionStore) workspaceOf(st *SessionState) string {
 
 // SessionRoundView 是会话详情里的一轮（展示用，原文已按 2000 字截断）。
 type SessionRoundView struct {
-	TS        time.Time `json:"ts"`
-	TaskID    string    `json:"task_id"`
-	TaskText  string    `json:"task_text"`
-	Reply     string    `json:"reply"`
-	Status    string    `json:"status"`
-	Title     string    `json:"title"`
+	TS       time.Time `json:"ts"`
+	TaskID   string    `json:"task_id"`
+	TaskText string    `json:"task_text"`
+	// OriginalText 是用户原话（artifacts/<taskID>/original.txt，任务书改写前的原文）。
+	// WebUI「对话」页用它显示干净的用户气泡；「轨迹」页仍展示任务书全文 task_text。
+	OriginalText string `json:"original_text,omitempty"`
+	Reply        string `json:"reply"`
+	Status       string `json:"status"`
+	Title        string `json:"title"`
 	TokensIn  int64     `json:"tokens_in"`
 	TokensOut int64     `json:"tokens_out"`
 	// CostCNYMilli 是这一轮任务的模型费用（厘），从 expense_ledger 按 task_id 汇总。
@@ -139,6 +143,24 @@ func (s *SessionStore) ListSessions() any {
 	return briefs
 }
 
+// originalTaskText 读任务原话（artifacts/<taskID>/original.txt，任务书改写前）。
+// 不存在/不安全/非 UTF-8 都返回空串，由前端回退到任务书里解析【原话】。
+func (s *SessionStore) originalTaskText(taskID string) string {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" || filepath.Base(taskID) != taskID || strings.ContainsAny(taskID, `/\`) {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(s.dir, "artifacts", taskID, "original.txt"))
+	if err != nil {
+		return ""
+	}
+	t := strings.TrimSpace(string(data))
+	if t == "" || !utf8.ValidString(t) {
+		return ""
+	}
+	return truncateRunes(t, 4000)
+}
+
 // SessionDetail 返回单个会话的简报 + 最近 n 轮；key 不存在返回 nil。
 func (s *SessionStore) SessionDetail(key string, n int) any {
 	st := s.Snapshot(key)
@@ -158,8 +180,10 @@ func (s *SessionStore) SessionDetail(key string, n int) any {
 	views := make([]SessionRoundView, 0, len(rounds))
 	for _, r := range rounds {
 		v := SessionRoundView{
-			TS: r.TS, TaskID: r.TaskID, TaskText: r.TaskText, Reply: r.Reply,
-			Status: r.Status, Title: truncateRunes(titleText(r.TaskText), 40),
+			TS: r.TS, TaskID: r.TaskID, TaskText: r.TaskText,
+			OriginalText: s.originalTaskText(r.TaskID),
+			Reply:        r.Reply,
+			Status:       r.Status, Title: truncateRunes(titleText(r.TaskText), 40),
 			TokensIn: r.TokensIn, TokensOut: r.TokensOut,
 		}
 		if s.Ledger != nil && r.TaskID != "" {
