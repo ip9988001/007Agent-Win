@@ -181,4 +181,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\000777\restore-session.ps
 - **子智能体数据目录**：`X:\000777\sa007-data\subagents\`（`tasks.json`、`inbox/`、`groups/`、`pending.json`）；子会话出现在 `/sessions`（`origin=subagent`，带 `parent_task_id/root_task_id/mode/label/delegation_depth`）。
 - **子工作区**：`%WORKSPACE_DIR%\subagents\<parent_task_id>\<child_id>\`（本机 `WORKSPACE_DIR=X:\000777\workspace`），受既有 `WORKSPACE_STRICT` 围栏约束；与主工作区共享只读 wiki/registry。
 - **配置项**：`SUBAGENT_MAX_DEPTH`（默认 1）、`SUBAGENT_MAX_ACTIVE`（默认 8）；`install-007.ps1` 生成的 `.env` 模板不再写 `MODE=`。
-- **验收**：`verify-windows.ps1` 新增协作群接口检查；`go test ./... -count=1` 全绿；生产服务/数据在发版验收前未动。
+- **验收**：`verify-windows.ps1` 新增协作群接口检查（28 PASS / 0 FAIL）；`go test ./... -count=1` 全绿。
+- **生产已升级**：2026-12-27 10:57 用 Release v1.0.3 官方 exe 经 `install\upgrade-rollback.ps1` 升级 `X:\000777\sa007\bin\super-agent.exe`（sha256 `9082BFA0…`，13,883,392 B），健康门通过、服务 RUNNING；回滚包在 `X:\000777\sa007\rollback\20261227-105738`（含旧 exe 与 data 关键文件）。启动日志含 `subagent ready: maxDepth=1 maxActive=8 store=X:\000777\sa007-data\subagents`。
