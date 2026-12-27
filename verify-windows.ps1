@@ -372,6 +372,10 @@ if (-not $SkipSmoke) {
       $r = Invoke-Http -Method 'GET' -Path '/sessions'
       Add-Check 'GET /sessions → 200' ($r.Code -eq 200 -and $r.Body -match 'smoke-sess') ("status=$($r.Code) body=$($r.Body.Substring(0, [Math]::Min(120, $r.Body.Length)))")
 
+      # 4.2b 会话已读接口（阶段 19）：POST /sessions/<key>/read → 200 ok:true
+      $r = Invoke-Http -Method 'POST' -Path '/sessions/smoke-sess/read'
+      Add-Check 'POST /sessions/smoke-sess/read → 200 ok:true（标记已读）' ($r.Code -eq 200 -and $r.Body -match '"ok":true') ("status=$($r.Code) body=$($r.Body.Trim())")
+
       # 4.3 POST /wake（影子模式，不调模型/不执行工具）
       $taskId = 'verify-smoke-' + (Get-Date -Format 'HHmmss')
       $wakeBody = @{ task_id = $taskId; text = 'hello from verify-windows (shadow smoke)'; session_key = 'smoke-sess' } | ConvertTo-Json -Compress

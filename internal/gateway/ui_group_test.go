@@ -44,6 +44,19 @@ func TestSidebarWorkspaceGroupingMarkup(t *testing.T) {
 			t.Fatalf("ui.html missing black-theme marker %q", want)
 		}
 	}
+	// 阶段 19：会话卡片状态圆点（未读绿/已读白/报错红/执行中蓝）+ 新会话欢迎页
+	// （Logo、能力清单、逐字循环变色就绪提示）与已读接口调用。
+	for _, want := range []string{
+		"sessDot", "dot.unread", "dot.read", "dot.running", "markCurrentRead", "/read",
+		"welcomeHtml", "WELCOME_CAPS", "startWelcomeTyping", "stopWelcomeTyping",
+		"welcomeReadyText", "一款以您的意志为先的智能体", "007-AGENT",
+		"007已准备！正在静候您的任何指令！", "readyColor",
+		"逆向与破解", "渗透与攻防", "破甲",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("ui.html missing stage19 marker %q", want)
+		}
+	}
 	// 对话页不能再直接把整段任务书当用户消息显示。
 	if strings.Contains(html, "truncateText(r.task_text, 400)") {
 		t.Fatal("chat view still renders raw task_text as user message")

@@ -717,3 +717,23 @@ Remove-Item Env:GOOS,Env:GOARCH
 | 生产升级（2026-12-27 14:44） | `install\upgrade-rollback.ps1 ...` → exit 0；回滚包 `X:\000777\sa007\rollback\20261227-144421`；新 exe 14,094,336 B / sha256 `DBDF6F7DA03255926FAAE51CF8C98BA6F2AEFFB8FA225178F734E93DEB5A323E`；服务 RUNNING；`GET /` 200（105,821 B，含 `btnTheme` / `theme-black` / `toggleTheme` / `关灯（全黑背景）`）、`GET /env/doctor` 仍为 `ok=true 正常 7 · 已修复 0 · 缺失 0 · 错误 0`；升级临时目录已删，旧回滚包自动清理到保留最近 5 份。 |
 | 本地验收 | `go build ./...`、`go vet ./...`、`GOOS=linux go build ./...`、`go test ./... -count=1` 全过；两个内嵌 `<script>` 均通过 `node --check`；`verify-windows.ps1` 30 PASS / 0 FAIL。 |
 
+## 阶段 19：会话状态圆点 + 新会话欢迎页（v1.0.9，2026-12-27）
+
+### 19.1 改动
+
+| 文件 | 变更 |
+| --- | --- |
+| `internal/agent/session.go` | `SessionState` 新增 `LastViewedAt`（持久化已读时间）；`SessionStore` 新增内存 `running map[string]int`；新增 `MarkRead(key)`（写 LastViewedAt ≥ LastAt 并持久化）与 `MarkRunning(key, delta)`（主/子任务运行计数，归零清理）。 |
+| `internal/agent/session_view.go` | `SessionBrief` 新增 `unread` / `running`；`ListSessions` 计算未读（`LastAt > LastViewedAt`）与运行中（计数 >0）。 |
+| `cmd/super-agent/subagent_wire.go` | `beginTask` 标运行 +1、`endTask` -1；`runChildTurn` 给子会话 `MarkRunning` +1/-1（AGENT-协作区子会话也显示蓝点）。 |
+| `internal/gateway/gateway.go` | `SessionView` 新增 `MarkRead`；新增 `POST /sessions/<key>/read`（`serveSessionRead`）；错误 400 中文提示。 |
+| `internal/gateway/ui.html` | 状态圆点 CSS `.dot.unread/.read/.running`（+error 红）与 `sessDot(s)`；`sessionItemHtml` 使用状态点；`markCurrentRead()` 在 `openSession`、finished SSE（当前会话）、`visibilitychange` 调用；新会话欢迎页 `welcomeHtml()` / `WELCOME_CAPS` / `startWelcomeTyping()` / `stopWelcomeTyping()`；`renderStream` 空会话/未选会话显示欢迎页，`btnNew` 同样显示；就绪提示逐字循环 + CSS `readyColor` 红黄绿变色。 |
+| `verify-windows.ps1` | 新增 `POST /sessions/smoke-sess/read → 200 ok:true` 检查（共 31 项）。 |
+| 测试（新） | `internal/agent/session_unread_test.go`、`internal/gateway/sessions_route_test.go` 已读用例、`ui_group_test.go` 阶段 19 标记断言。 |
+
+### 19.2 验收（本地）
+- `go build ./...`、`go vet ./...`、`GOOS=linux go build ./...`、`go test ./... -count=1` 全过；两个内嵌 `<script>` `node --check` 通过；`verify-windows.ps1` 31 PASS / 0 FAIL。
+
+### 19.3 发布与生产升级
+- 待打 tag `v1.0.9` / Release / 生产升级（记录随后补）。
+

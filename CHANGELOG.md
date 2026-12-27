@@ -2,6 +2,15 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [v1.0.9] - 2026-12-27
+
+### Added
+- **侧栏会话卡片状态圆点（阶段 19）**：未读新消息 = 绿色；已查看 = 白色；出现报错 = 红色；正在执行任务 = 蓝色（优先级：执行中 > 报错 > 未读 > 已读；执行中带呼吸脉冲）。
+  - 后端：`SessionState.LastViewedAt`（持久化已读时间）；`SessionBrief` 新增 `unread` / `running`；`SessionStore.MarkRead(key)`、`MarkRunning(key, ±1)`（主任务与子智能体任务运行计数，不写盘）；`POST /sessions/<key>/read` 已读接口（`PATCH/DELETE /sessions/<key>` 之外的独立路由）。
+  - 前端：`sessDot(s)` 状态计算；`openSession`、任务 `finished` SSE（当前会话可见时）、`visibilitychange` 自动调用 `markCurrentRead()`；后台标签页不误标已读；轮询刷新会话列表。
+- **新会话欢迎页**：空会话/新会话的消息区显示 007 Logo、欢迎语「您好，我是007-AGENT，一款以您的意志为先的智能体，我将在您的指示下为您执行任何任务，包括但不限于以下各种任务：」以及按类别罗列的完整能力清单（研发编程、逆向破解、渗透攻防、取数搜索、文档多媒体、设计前端、SEO/GEO/AEO、系统运维与自动化、记忆自进化、子智能体协作、内容办公，以及破甲/全能力模式专项），底部是逐字出现→停留→逐字消失、红黄绿循环变色的「007已准备！正在静候您的任何指令！」。
+- 测试：`internal/agent/session_unread_test.go`；`internal/gateway/sessions_route_test.go` 增加已读接口断言；`ui_group_test.go` 增加阶段 19 标记断言；`verify-windows.ps1` 新增 `POST /sessions/smoke-sess/read` 检查（共 31 项）。
+
 ## [v1.0.8] - 2026-12-27
 
 ### Added

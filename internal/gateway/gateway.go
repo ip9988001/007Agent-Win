@@ -142,6 +142,8 @@ type SessionView interface {
 	SessionDetail(key string, n int) any
 	Rename(key, title string) error
 	Delete(key string) error
+	// MarkRead 标记会话已查看（POST /sessions/<key>/read）：侧栏未读绿点变白点。
+	MarkRead(key string) error
 }
 
 // SubagentView 是协作群聊的数据/动作接口（阶段 13，由 daemon 适配实现）。
@@ -306,6 +308,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 不碰 /wake 的入队与车道；未注入时按 404 处理，行为与改造前一致。
 	if (r.Method == http.MethodPatch || r.Method == http.MethodDelete) && strings.HasPrefix(r.URL.Path, "/sessions/") {
 		g.serveSessionMutate(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/sessions/") && strings.HasSuffix(r.URL.Path, "/read") {
+		g.serveSessionRead(w, r)
 		return
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/sessions") {
@@ -1342,6 +1348,31 @@ func (g *Gateway) serveEvents(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 		}
 	}
+}
+
+// serveSessionRead 处理 POST /sessions/<key>/read：标记会话已查看（未读绿点 → 白点）。
+func (g *Gateway) serveSessionRead(w http.ResponseWriter, r *http.Request) {
+	if g.sessions == nil {
+		http.NotFound(w, r)
+		return
+	}
+	key := strings.TrimPrefix(r.URL.Path, "/sessions/")
+	key = strings.TrimSuffix(key, "/read")
+	key = strings.TrimSuffix(key, "/")
+	if key == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if unescaped, err := url.PathUnescape(key); err == nil {
+		key = unescaped
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if err := g.sessions.MarkRead(key); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "read": key})
 }
 
 // serveSessionMutate 处理 PATCH（重命名）与 DELETE（删除）会话。

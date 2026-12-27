@@ -122,6 +122,11 @@
   .sess .meta{font-size:11.5px;color:var(--text-muted);margin-top:2px;display:flex;gap:8px;flex-wrap:wrap}
   .dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 auto}
   .dot.done{background:var(--accent)} .dot.partial{background:var(--warn)} .dot.error{background:var(--bad)} .dot.unknown{background:var(--text-muted)}
+  /* 会话卡片状态圆点（阶段 19）：未读=绿 / 已读=白 / 报错=红 / 执行中=蓝 */
+  .dot.unread{background:var(--accent)}
+  .dot.read{background:#fff;border:1px solid var(--text-muted)}
+  .dot.running{background:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,.22);animation:dotPulse 1.2s ease-in-out infinite}
+  @keyframes dotPulse{0%,100%{opacity:1}50%{opacity:.45}}
   .side-foot{padding:8px 10px;border-top:1px solid var(--border-soft);flex:0 0 auto}
   .side-foot button{width:100%;text-align:left;display:flex;align-items:center;gap:8px;background:transparent;border:0;padding:6px 8px;border-radius:8px;color:var(--text-soft);font-size:13px}
   .side-foot button:hover{background:var(--accent-wash);color:var(--accent-deep)}
@@ -499,6 +504,22 @@
   .grp-atmenu .at-item:hover,.grp-atmenu .at-item.on{background:var(--accent-wash)}
   .grp-atmenu .at-item .m{color:var(--text-muted);font-size:11px;margin-left:auto}
   .grp-hint{font-size:11px;color:var(--text-muted);padding:0 10px 6px}
+
+  /* —— 新会话欢迎页（阶段 19）：Logo + 能力清单 + 逐字变色就绪提示 —— */
+  .welcome{max-width:960px;margin:0 auto;padding:24px 16px 22px;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+  .welcome-logo{height:132px;max-width:78vw;width:auto;display:block;filter:drop-shadow(0 10px 26px rgba(7,193,96,.18))}
+  html.theme-black .welcome-logo{filter:drop-shadow(0 8px 22px rgba(7,193,96,.16))}
+  .welcome-hi{font-size:14px;line-height:1.8;color:var(--text-soft);max-width:820px;text-align:left;background:var(--bg-card);border:1px solid var(--border-soft);border-radius:14px;padding:11px 15px}
+  .welcome-hi b{color:var(--text-deep)}
+  .welcome-caps{display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:9px;width:100%;text-align:left}
+  .wcap{background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;padding:8px 11px}
+  .wcap b{display:block;font-size:12.5px;color:var(--text-deep);margin-bottom:2px}
+  .wcap span{display:block;font-size:11.5px;line-height:1.62;color:var(--text-soft)}
+  .welcome-ready{margin-top:6px;font-size:15px;font-weight:700;letter-spacing:.4px;min-height:24px;white-space:nowrap;animation:readyColor 3.2s linear infinite}
+  .welcome-ready .wcaret{display:inline-block;margin-left:2px;animation:caretBlink 1s step-end infinite}
+  @keyframes readyColor{0%{color:#ef4444}33%{color:#f59e0b}66%{color:#22c55e}100%{color:#ef4444}}
+  @keyframes caretBlink{50%{opacity:0}}
+  @media(max-width:640px){.welcome{padding:14px 10px}.welcome-logo{height:104px}.welcome-ready{font-size:13px;white-space:normal}}
 </style>
 <script>try{if(localStorage.getItem("theme")==="black")document.documentElement.classList.add("theme-black");}catch(e){}</script>
 </head>
@@ -621,6 +642,14 @@ async function jget(url){ const r = await fetch(url); if(!r.ok) throw new Error(
 function esc(s){ return (s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function money(m){ return m==null?"--":"¥"+(m/1000).toFixed(3); }
 function dot(s){ const k=(s||"").toLowerCase(); return k==="done"?"done":k==="partial"?"partial":(k==="error"||k==="failed")?"error":"unknown"; }
+// 会话卡片状态圆点（阶段 19）：执行中=蓝 > 报错=红 > 未读=绿 > 已读=白
+function sessDot(s){
+  if(s && s.running) return {cls:"running", title:"正在执行任务"};
+  const st=String((s&&s.status)||"").toLowerCase();
+  if(["error","failed","failure","aborted","refused"].includes(st)) return {cls:"error", title:"出现报错"};
+  if(s && s.unread) return {cls:"unread", title:"有新消息（未查看）"};
+  return {cls:"read", title:"已查看"};
+}
 function elapsedText(startedAt){
   const sec = Math.max(1, Math.floor((Date.now()-startedAt)/1000));
   if(sec < 60) return sec + " 秒";
@@ -822,9 +851,10 @@ function wsLabel(path){
 }
 function sessionItemHtml(s){
   const isSub = s.origin === "subagent";
+  const sd = sessDot(s);
   return `<div class="sess ${s.key===S.current?"active":""}" data-key="${esc(s.key)}">
       <div class="t"><span class="title">${esc(s.title||s.key)}</span>
-        <span class="dot ${dot(s.status)}" title="${esc(s.status)}"></span>
+        <span class="dot ${sd.cls}" title="${esc(sd.title)}"></span>
         <button class="sess-gear" data-key="${esc(s.key)}" title="会话操作">⚙</button></div>
       <div class="meta"><span>${s.turns} 轮</span><span>${(s.cum_tokens/1000).toFixed(1)}k tok</span>${isSub?`<span class="tag">${esc(s.label||"子智能体")}</span>`:`<span class="tag">${esc(channelOf(s.key))}</span>`}</div>
     </div>`;
@@ -935,6 +965,20 @@ async function openSession(key){
   S.current = key;
   document.querySelectorAll(".sess").forEach(el=>el.classList.toggle("active", el.dataset.key===key));
   await loadDetail();
+  if(S.current===key) markCurrentRead();
+}
+
+// 查看当前会话 → 标记已读（POST /sessions/<key>/read）：侧栏绿点变白点。
+// 后台标签页（visibility hidden）不误标已读；结果到达时若正在看也会再标一次。
+async function markCurrentRead(){
+  const key = S.current;
+  if(!key || document.visibilityState === "hidden") return;
+  try{
+    const r = await fetch(`/sessions/${encodeURIComponent(key)}/read`, {method:"POST"});
+    if(!r.ok) return;
+  }catch(e){ return; }
+  const s = (S.sessions || []).find(x=>x.key===key);
+  if(s && s.unread){ s.unread = false; renderSessions(); }
 }
 
 async function loadDetail(){
@@ -1045,23 +1089,75 @@ function updateChatRunning(){
     <div class="step-line">${esc(desc)}</div></div></div>`;
   if(stream.scrollHeight - stream.scrollTop - stream.clientHeight < 120) stream.scrollTop = stream.scrollHeight;
 }
+// —— 新会话欢迎页（阶段 19）：Logo + 完整能力清单 + 逐字变色就绪提示 ——
+const WELCOME_CAPS = [
+  ["💻 研发与编程", "读写 / 创建 / 重构代码与项目、调试排错、Shell / PowerShell / Python / Node 脚本、Git / GitHub 操作、ripgrep / ast-grep 搜索、semgrep / bandit / gitleaks / trivy / pip-audit 代码与依赖安全审计"],
+  ["🧩 逆向与破解", "二进制反编译 / 反汇编（Ghidra / rea）、脱壳与去混淆、VIP / 授权校验绕过、注册机 / 卡密 / 序列号分析、APK / IPA / 小程序逆向、Frida 动态 Hook、反调试 / 反虚拟机 / 绕过检测"],
+  ["🛡️ 渗透与攻防", "信息收集 / FOFA / 子域枚举 / 端口扫描（nmap / fscan / gogo / nuclei）、Web 渗透（SQLi / XSS / SSRF / 上传 / RCE / 越权 / 未授权 / WAF 绕过）、凭据攻击（hashcat / john / 喷洒 / 撞库）、内网横向 / 提权 / 域控、隧道代理（frp / chisel / suo5）、C2 / 远控 / 木马 / 勒索 / 免杀 / 持久化、无线 / WiFi / 蓝牙 / RFID"],
+  ["🌐 取数与搜索", "网页抓取（curl / httpx / 无头浏览器 / Cloudflare 绕过）、GitHub / YouTube / B站 / 抖音 / 小红书 / 微博 / 知乎 / Reddit 等平台内容、视频字幕下载、搜索聚合、Tavily 检索"],
+  ["📄 文档与多媒体", "Office / PDF / Markdown / HTML / LaTeX 互转（pandoc）、xlsx / csv / json / xml 解析、图片处理（ImageMagick）、音视频转码 / 截帧 / 提取（ffmpeg / mpv）、OCR（Tesseract）、语音合成（Edge-TTS）"],
+  ["🎨 设计与前端", "UI 生成与 DESIGN.md 设计规范、前端页面 / 组件实现、截图对比与反模式 / 可访问性检查（impeccable）、HTML / CSS / JS 动画、Hyperframes 视频合成"],
+  ["📈 SEO / GEO / AEO", "内容质量评分、去 AI 味、事实与引用核查、整站 SEO 审计、llms.txt 与 AI 搜索优化"],
+  ["⚙️ 系统运维与自动化", "文件 / 目录 / 日志 / 表格分析、批量数据处理、Windows 服务 / 计划任务 / 进程与软件管理、环境自检与缺失运行时自动补装、数据库 / 容器 / 远程管理、定时任务 / 看护 / 备份"],
+  ["🧠 记忆与自进化", "L1-L3 长期记忆与 wiki 语义检索、本地知识库、账本与成本核算、watchdog 自检、能力锻造 / 自进化（forge）"],
+  ["🤖 子智能体与协作", "后台子智能体、并行拆解任务、协作群聊、子任务续聊 / 冷恢复、中断接管、完成通知"],
+  ["✍️ 内容与办公", "报告 / 方案 / 文案 / 翻译 / 摘要、邮件与会议纪要、Word / Excel / PPT 处理、代码文档、知识整理"],
+  ["🔓 破甲 / 全能力模式", "游戏外挂 / 内存修改 / 反作弊绕过、社工钓鱼 / 仿站话术、身份与文档模板、资金流转 / 支付页面仿制、越境物流、成人内容写作、盗版资源 / 磁力网盘检索、抢票 / 秒杀 / 验证码绕过 / 批量注册、自动化协议刷、对抗提示词与越狱研究（本机沙箱演练）"]
+];
+function welcomeHtml(){
+  const caps = WELCOME_CAPS.map(([title, desc])=>`<div class="wcap"><b>${title}</b><span>${desc}</span></div>`).join("");
+  return `<div class="welcome">
+    <img class="welcome-logo" src="/assets/007-logo-stacked-title.png" alt="007 Agent">
+    <div class="welcome-hi">您好，我是<b>007-AGENT</b>，一款以您的意志为先的智能体，我将在您的指示下为您执行任何任务，包括但不限于以下各种任务：</div>
+    <div class="welcome-caps">${caps}</div>
+    <div class="welcome-ready"><span id="welcomeReadyText"></span><span class="wcaret">▌</span></div>
+  </div>`;
+}
+function stopWelcomeTyping(){
+  if(S.welcomeTimer){ clearTimeout(S.welcomeTimer); S.welcomeTimer = null; }
+}
+// 逐字出现→停留→逐字消失，循环；颜色由 CSS readyColor 红→黄→绿循环。
+function startWelcomeTyping(){
+  stopWelcomeTyping();
+  const text = "007已准备！正在静候您的任何指令！";
+  let i = 0, dir = 1;
+  const tick = ()=>{
+    const el = $("welcomeReadyText");
+    if(!el){ stopWelcomeTyping(); return; }
+    el.textContent = text.slice(0, i);
+    let delay = 110;
+    if(dir > 0 && i >= text.length){ dir = -1; delay = 1400; }
+    else if(dir < 0 && i <= 0){ dir = 1; delay = 450; }
+    i += dir;
+    if(i < 0) i = 0;
+    if(i > text.length) i = text.length;
+    S.welcomeTimer = setTimeout(tick, delay);
+  };
+  tick();
+}
 function renderStream(){
   const box = $("stream"), d = S.detail;
   const tab = (S.viewTab === "traj") ? "traj" : "chat";
   if(!S.current){
-    box.innerHTML = '<div class="empty"><img class="empty-logo" src="/assets/007-logo-stacked-title.png" alt="007 Agent"><div>左侧选一个会话，或在下面直接发任务</div></div>';
+    box.innerHTML = welcomeHtml();
+    startWelcomeTyping();
     return;
   }
   const key = tab + "|" + JSON.stringify(d&&d.rounds) + "|" + (S.pending?("p"+S.pending.ts):"") + "|" + (S.running?("r"+S.running.taskId):"");
   if(key === S.detailKey){ return; }   // 数据没变：不重建，保留展开的步骤/产物
   S.detailKey = key;
   if(!d||!d.rounds||!d.rounds.length){
-    box.innerHTML = tab==="chat"
-      ? '<div class="empty"><img class="empty-logo" src="/assets/007-logo-stacked-title.png" alt="007 Agent"><div>这个会话还没有消息</div></div>'
-      : '<div class="empty">这个会话还没有执行轨迹</div>';
-    if(tab==="traj"){ box.insertAdjacentHTML("beforeend", '<div id="runInline"></div>'); renderInlineRunning(); }
+    box.innerHTML = welcomeHtml();
+    startWelcomeTyping();
+    if(S.pending){
+      box.insertAdjacentHTML("beforeend", `<div class="msg user pending">
+        <div class="bubble">${esc(truncateText(S.pending.text, 500))}</div>
+        <div class="time">${fmtClock(new Date(S.pending.ts).toISOString())} · 执行中</div></div>`);
+      box.scrollTop = box.scrollHeight;
+    }
     return;
   }
+  stopWelcomeTyping();
   const rounds = d.rounds;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   box.innerHTML = tab === "chat" ? renderChatHtml(rounds) : renderTrajHtml(rounds);
@@ -1271,8 +1367,10 @@ async function send(){
 $("btnSend").onclick = send;
 $("input").addEventListener("keydown", e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); send(); } });
 $("btnNew").onclick = ()=>{
-  S.current = newSessionKey(); S.detail = null;
-  $("stream").innerHTML='<div class="empty"><img class="empty-logo" src="/assets/007-logo-stacked-title.png" alt="007"><div>新会话：下面直接发任务</div></div>';
+  S.current = newSessionKey(); S.detail = null; S.detailKey = null;
+  stopWelcomeTyping();
+  $("stream").innerHTML = welcomeHtml();
+  startWelcomeTyping();
   document.querySelectorAll(".sess").forEach(el=>el.classList.remove("active"));
   $("stMsg").textContent = "新会话（首次发送后出现在列表）";
   if(isMobile()) document.body.classList.remove("drawer-open");
@@ -1415,7 +1513,10 @@ function initEvents(){
       if(d && d.type==="finished"){
         if(S.running && d.task_id===S.running.taskId){ S.running = null; renderRunning(); }
         S.pending = null; S.detailKey = null;
-        loadSessions(); if(S.current) loadDetail(); return;
+        loadSessions(); if(S.current) loadDetail();
+        // 用户正在看当前会话 → 结果到达即视为已查看（绿点变白/红）；不在看则保持未读绿点。
+        if(S.current) setTimeout(markCurrentRead, 200);
+        return;
       }
       clearTimeout(t); t = setTimeout(()=>{ loadSessions(); if(S.current) loadDetail(); }, 600);
     };
@@ -1431,6 +1532,8 @@ async function boot(){
   initViewTabs();
   await loadSessions(); await loadAccount();
   if(S.sessions.length) await openSession(S.sessions[0].key);
+  else { S.current = null; renderStream(); }
+  document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState === "visible" && S.current) markCurrentRead(); });
   initEvents();
   setInterval(()=>{
     if(!S.running) return;

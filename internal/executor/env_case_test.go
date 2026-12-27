@@ -39,7 +39,11 @@ func TestRunAcceptsMixedCasePathEnv(t *testing.T) {
 	l := openTestLedger(t)
 	ex := &Executor{Ledger: l}
 	if runtime.GOOS == "windows" {
-		ex.Env = []string{`Path=C:\Windows\System32;C:\Windows`, `USERPROFILE=C:\Users\x`, `SystemRoot=C:\Windows`}
+		ex.Env = []string{
+			`Path=C:\Windows\System32;C:\Windows`, `USERPROFILE=C:\Users\x`,
+			`SystemRoot=C:\Windows`, `SystemDrive=C:`, `ComSpec=C:\Windows\System32\cmd.exe`,
+			`PATHEXT=.COM;.EXE;.BAT;.CMD`,
+		}
 	} else {
 		ex.Env = []string{"path=/usr/bin:/bin", "HOME=/tmp"}
 	}

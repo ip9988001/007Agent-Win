@@ -23,6 +23,10 @@ type SessionBrief struct {
 	CumTokens int64     `json:"cum_tokens"`
 	Status    string    `json:"status"`
 	LastTask  string    `json:"last_task"`
+	// Unread：LastAt 晚于 LastViewedAt（有未查看的新消息 → 侧栏绿点）；
+	// Running：该会话当前有任务在跑（→ 侧栏蓝点）。
+	Unread  bool `json:"unread"`
+	Running bool `json:"running"`
 	// Workspace 是会话所属工作目录（WebUI 左侧按工作区分组；旧会话空=默认工作区）。
 	Workspace string `json:"workspace,omitempty"`
 	// 子智能体会话元数据（主会话为空）：子会话出现在 /sessions 并带
@@ -118,9 +122,11 @@ func (s *SessionStore) ListSessions() any {
 		if st == nil {
 			continue
 		}
+		unread := st.Turns > 0 && (st.LastViewedAt.IsZero() || st.LastAt.After(st.LastViewedAt))
 		briefs = append(briefs, SessionBrief{
 			Key: k, SessionID: st.SessionID, Title: st.Title,
 			Turns: st.Turns, LastAt: st.LastAt, CumTokens: st.CumTokens,
+			Unread: unread, Running: s.running[k] > 0,
 			Workspace:    s.workspaceOf(st),
 			ParentTaskID: st.ParentTaskID, RootTaskID: st.RootTaskID,
 			Origin: st.Origin, Mode: st.SubagentMode, Label: st.Label,

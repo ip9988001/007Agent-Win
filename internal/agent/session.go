@@ -60,6 +60,9 @@ type SessionState struct {
 	Carryover    string        `json:"carryover"`
 	Turns        int           `json:"turns"`
 	LastAt       time.Time     `json:"last_at"`
+	// LastViewedAt 是 WebUI 最近一次查看该会话的时间（阶段 19）：LastAt 晚于它
+	// 就是「有新消息未查看」（侧栏绿点）；查看后变白点。
+	LastViewedAt time.Time     `json:"last_viewed_at,omitempty"`
 	PrevSessions []SessionPrev `json:"prev_sessions"`
 	Rollovers    int           `json:"rollovers"`
 	// Workspace 是该会话所属的工作目录（阶段 14）：WebUI 左侧按工作区分组展示；
@@ -108,6 +111,55 @@ func (s *SessionStore) SetSessionWorkspace(key, workspace string) error {
 	}
 	st.Workspace = workspace
 	return s.saveLocked()
+}
+
+// MarkRunning 增减会话的活跃任务计数（+1 任务开始，-1 任务结束）；计数归零自动清理。
+// 这是运行态标记，不写盘；服务重启后未结束的任务不会留蓝点。
+func (s *SessionStore) MarkRunning(key string, delta int) {
+	key = strings.TrimSpace(key)
+	if key == "" || delta == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running == nil {
+		s.running = map[string]int{}
+	}
+	n := s.running[key] + delta
+	if n <= 0 {
+		delete(s.running, key)
+		return
+	}
+	s.running[key] = n
+}
+
+// MarkRead 把会话标记为已查看（WebUI 打开/查看会话时 POST /sessions/<key>/read 调用）：
+// 记录 LastViewedAt ≥ LastAt，侧栏绿点变白点。会话不存在返回错误。
+func (s *SessionStore) MarkRead(key string) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return fmt.Errorf("session: 空 key")
+	}
+	if err := s.backupStateFile(); err != nil {
+		log.Printf("session: state 备份失败（继续写已读）: %v", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.state[key]
+	if !ok || st == nil {
+		return fmt.Errorf("session: 会话不存在: %s", key)
+	}
+	now := time.Now().UTC()
+	if st.LastAt.After(now) {
+		now = st.LastAt
+	}
+	if !st.LastViewedAt.Equal(now) {
+		st.LastViewedAt = now
+		if err := s.saveLocked(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetSessionMeta 写入/更新一条会话的元数据（不存在则自动建一条 state）。
@@ -188,13 +240,16 @@ type SessionStore struct {
 	// DefaultWorkspace 是旧会话（state 里没有 workspace 字段）的兜底工作目录；
 	// 由 main 启动时从 WORKSPACE_DIR 注入。只影响展示分组，不影响执行。
 	DefaultWorkspace string
+	// running 是内存里的活跃任务计数（sessionKey → 正在跑的任务数）：>0 时
+	// /sessions 给会话标 running（WebUI 蓝点）。不持久化，进程重启即清零。
+	running map[string]int
 }
 
 // NewSessionStore 建一个会话存取：启动时读盘。
 // state 文件不存在是正常（第一次跑），当空表；
 // 读失败/损坏记日志告警，并把坏文件挪到一边留证，不静默重建。
 func NewSessionStore(dataDir string) *SessionStore {
-	s := &SessionStore{dir: dataDir, state: map[string]*SessionState{}, keyLocks: map[string]*sync.Mutex{}}
+	s := &SessionStore{dir: dataDir, state: map[string]*SessionState{}, keyLocks: map[string]*sync.Mutex{}, running: map[string]int{}}
 	if err := s.load(); err != nil {
 		log.Printf("session: state 文件读失败，当空表跑: %v", err)
 	}

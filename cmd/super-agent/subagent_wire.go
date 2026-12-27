@@ -130,6 +130,8 @@ func (rt *subRuntime) beginTask(env gateway.Envelope) {
 		if err := rt.d.ag.Sessions.SetSessionWorkspace(env.SessionKey, rt.wsRoot); err != nil {
 			log.Printf("session workspace task=%s: %v", env.TaskID, err)
 		}
+		// 侧栏运行态：任务开始 → 该会话蓝点（计数，避免并发任务提前清掉）。
+		rt.d.ag.Sessions.MarkRunning(env.SessionKey, 1)
 	}
 	rt.mgr.EnsureGroup(rootID, env.SessionKey, "")
 	rt.mgr.RegisterTask(env.TaskID, subagent.ParentCtx{
@@ -155,6 +157,9 @@ func (rt *subRuntime) endTask(taskID string) {
 	}
 	rt.mu.Unlock()
 	rt.mgr.UnregisterTask(taskID)
+	if am != nil && am.sessionKey != "" && rt.d != nil && rt.d.ag != nil && rt.d.ag.Sessions != nil {
+		rt.d.ag.Sessions.MarkRunning(am.sessionKey, -1)
+	}
 	if am == nil {
 		return
 	}
@@ -396,6 +401,11 @@ func (rt *subRuntime) runChildTurn(ctx context.Context, req subagent.TurnRequest
 
 	memSum := rt.d.memorySummary(req.Prompt)
 	in0, out0 := rt.expenseSum(req.ChildID)
+	// 子会话运行态（侧栏 AGENT-协作区 蓝点）。
+	if rt.d.ag.Sessions != nil && strings.TrimSpace(req.SessionKey) != "" {
+		rt.d.ag.Sessions.MarkRunning(req.SessionKey, 1)
+		defer rt.d.ag.Sessions.MarkRunning(req.SessionKey, -1)
+	}
 	res, err := child.Run(ctx, req.ChildID, req.Prompt, memSum, req.SessionKey)
 	in1, out1 := rt.expenseSum(req.ChildID)
 	tr := subagent.TurnResult{TokensIn: in1 - in0, TokensOut: out1 - out0}
