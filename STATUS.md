@@ -579,5 +579,17 @@ Remove-Item Env:GOOS,Env:GOARCH
 ### 13.3 遗留
 
 - 阶段 2 项：fork（继承父已完成轮次）、one-shot 前台/后台 job、模型选择白名单、父子 token 汇总、更深递归、超时/预算；WebUI 协作群暂为 300 条事件窗口（持久 JSONL 可扩展全量读取）。
-- 推送 main / tag `v1.0.3` / GitHub Actions Release 需要用户提供 PAT（`$env:GH_TOKEN` 仅进程内）；完成后补记录 run 链接与 Release URL。
+- `tests/breakarmor/run.py` 全量跑依赖 Linux 线上路径（`/root/super-agent-007`）与真实 LLM；本机跑了判定器 `--selftest`（8/8 通过），破甲静态回归由 Go 单测覆盖。
+
+### 13.4 提交与发布（v1.0.3，2026-12-27）
+
+| 项 | 结果 |
+| --- | --- |
+| 提交 | `8edeff7` feat(subagent) / `c879dd0` chore(mode) / `c1b6233` feat(ui) / `acb7739` docs / `6733b4b` docs(status) / `b423f6d` fix(subagent 父 steer 收尾竞态) / `74a8888` test(subagent e2e 去抖) |
+| main CI | run `52043416717` success（ubuntu + windows 全绿） |
+| tag CI | run `52043775538` success（v1.0.3，ubuntu + windows 全绿） |
+| Release | run `52043775507` success：https://github.com/ip9988001/007Agent-Win/releases/tag/v1.0.3 （非 draft / 非 prerelease，`releases/latest` → v1.0.3） |
+| 资产 | `007Agent-Win-Setup.exe` 61,513,017 B；`007Agent-Win-win64.zip` 61,215,767 B |
+| 线上冒烟（Release Setup.exe） | 下载 61,513,017 B；静默安装到 `X:\000777\dl\smoke-v13\sa007`（`/Tools=core /SkipOllama /SkipService /SkipTasks /SkipKeys /NoOpen`）exit 0、193s；`bin\super-agent.exe`、`repo\install\install-007.ps1` 存在；`RELEASE-WIN64.txt` 含 `builtin_prompt_key=yes`；隔离数据/环境（非默认端口 6299，`SHADOW_MODE=1`）启动后 `GET /` 200（89,146 B）、`GET /sessions` 200、`GET /groups/smoke-root` 200、`POST /groups/smoke-root/messages @nobody` 400（中文提示）、`POST /wake` 200 且 L1 记 `status=shadow_agent`；已停进程并删除 `X:\000777\dl\smoke-v13`，6299 无监听；生产服务 `super-agent` 保持 Running，未重启机器。 |
+| 备注 | v1.0.3 tag 指向 `74a8888`（含全部代码与测试）；后续文档提交仅在 main 上。 |
 
