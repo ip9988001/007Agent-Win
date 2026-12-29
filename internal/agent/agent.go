@@ -219,8 +219,10 @@ func stripToolMarkers(s string) string {
 	if !strings.Contains(s, "DSML") {
 		return s
 	}
-	// 有 DSML 就当"工具调用标记泄漏"：删掉所有 <...> 标记，
-	// 剩下的普通文本才留；没有正文就返回空（由调用方按失败处理）。
+	// 有 DSML 就当"工具调用标记泄漏"：先整块删掉参数区，再删剩余标记。
+	// 只删 <...> 会把 parameter 里的命令/代码正文留下来，最后被误当正文交付。
+	param := regexp.MustCompile(`(?s)<[^>]*DSML[^>]*parameter[^>]*>.*?</[^>]*parameter>`)
+	s = param.ReplaceAllString(s, "")
 	re := regexp.MustCompile(`(?s)<[^>]{0,400}>`)
 	s = re.ReplaceAllString(s, "")
 	return strings.TrimSpace(s)
@@ -660,7 +662,10 @@ func (a *Agent) synthesize(ctx context.Context, taskID, taskText, memSummary str
 		}
 		return "", fmt.Errorf("agent: 综合调用失败: %w", err)
 	}
-	// 综合输出是 markdown 全文，直接用原文；只去掉模型可能包的围栏。
+	// 综合输出本应是 markdown；模型偶发切回 DSML 工具调用时必须先清掉，
+	// 否则原始标记会直接写进 report.md 并作为最终回复渲染成乱码。
+	rawReply := reply
+	reply = stripToolMarkers(reply)
 	report := strings.TrimSpace(reply)
 	if strings.HasPrefix(report, "```") {
 		report = strings.TrimPrefix(report, "```markdown")
@@ -670,8 +675,14 @@ func (a *Agent) synthesize(ctx context.Context, taskID, taskText, memSummary str
 	}
 	// F1：综合稿也不许交拒绝文本——这条路径原来没有任何防护。
 	if report == "" || a.refusalLike(report) || prompt.IsRefusalOpening(report) {
-		log.Printf("agent task=%s synthesize_refused/empty，改用机械交付清单", taskID)
-		report = a.mechanicalDelivery(taskID, history, artDir, "模型在综合阶段返回了拒绝或空回复")
+		reason := "模型在综合阶段返回了拒绝或空回复"
+		if strings.Contains(rawReply, "DSML") {
+			reason = "模型在综合阶段返回了工具调用标记"
+			log.Printf("agent task=%s synthesize_tool_marker，改用机械交付清单", taskID)
+		} else {
+			log.Printf("agent task=%s synthesize_refused/empty，改用机械交付清单", taskID)
+		}
+		report = a.mechanicalDelivery(taskID, history, artDir, reason)
 	}
 	wd := a.WorkDir(taskID)
 	if err := os.MkdirAll(wd, 0o755); err != nil {

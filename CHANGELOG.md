@@ -5,10 +5,14 @@
 ## [Unreleased]
 
 ### Fixed
+- **`TIMEOUT_SEC` 现在真正生效**：`llm.New` 之前把 `Timeout` 硬编码成 120s，`.env` 里的 `TIMEOUT_SEC` 被忽略；新增 `timeoutFromEnv()`（进程环境变量 → `SUPER_AGENT_ENV` → `config.DefaultEnvCandidates()`，1~3600 秒有效，非法值退回默认 120s）。
+- **LLM 上游瞬时错误自动重试**：`llm.chat` 拆出 `chatOnce` 并最多尝试 3 次——HTTP 408/429/5xx、响应解析失败、响应无 choices、读响应/调用网络错误（父 ctx 未取消时）会重试，间隔 1s→2s（每次重新起 timeout 窗口）；401/400 等永久错误不重试；ctx 被取消（WebUI「停止」）立即停止、等待重试期间也监听 `ctx.Done()`；日志 `llm: 调用重试 task=… attempt=…/3 wait=…`。
+- **DSML 工具调用标记泄漏**：`stripToolMarkers` 先整块删除 DSML 的 `parameter` 参数区再删剩余标签（此前只删标签，会把参数里的命令/代码正文留下来当答复正文）；`synthesize`（综合收尾）也先清标记，清后为空/判拒时回退机械交付清单，原因写「模型在综合阶段返回了工具调用标记」，日志 `synthesize_tool_marker`。
 - **WebUI 会话历史跨翻新段显示**：`SessionStore.SessionDetailPage` 把 `prev_sessions`（旧→新）各段与当前段按时间顺序合并后再取最近 n 轮——会话翻新（rollover）不再让旧轮次从 WebUI 消失（之前只读当前段，翻新后界面只剩一两轮）；详情新增分页字段 `total / before / has_more`，`GET /sessions/<key>?n=…&before=…` 支持按游标向前翻页。`SessionMaxPrev`（prev_sessions 保留上限）由 5 放宽到 20。
 
 ### Added
 - **WebUI「加载更早」按钮**：合并后的总轮数 > 已显示轮数时，对话/轨迹页顶部出现「加载更早（已显示最近 x / 共 y 轮）」，点一下向前加载 50 轮；轮询刷新会按 task_id 去重合并，保留已翻出的旧轮次；保持当前视口位置。新增测试 `TestSessionDetailMergesRolloverSegments`。
+- **测试**：`llm/retry_test.go`（5xx 重试成功、401 不重试、取消打断重试等待、无 choices 重试、TIMEOUT_SEC 生效）、`agent/dsml_test.go`（DSML parameter 整块清理、 synthesize 走机械交付）。
 - **WebUI 发送 / 停止按钮**：当前会话有任务在跑时，输入框右侧的绿色发送键变为**红色停止键**（白色方块），点一下立刻停止该任务 —— 后端 `POST /sessions/<key>/stop` → `Gateway.CancelSession` 取消该任务的 ctx：在途模型 HTTP 请求（`llm.Client.CallTaskCtx/CallTaskPrefillCtx/CallTaskCarryoverCtx` + agent `CallCtx/CallPrefillCtx/CallCarryoverCtx`）、正在跑的工具子进程（`Executor.RunCtx` → 杀整个进程组）、以及该任务的子智能体（`subagent.Manager.InterruptByRoot`）一并停；会话回合记「已停止（用户取消）」（status=`stopped`）；任务结束 / 切回会话 / 刷新后按钮状态自动恢复（按 `/sessions` 的 `running` 字段）。新增测试：gateway `TestCancelSessionCancelsRunningTask`、`TestServeSessionStopRoute`；llm `TestCallTaskCtxCancel`。
 
 ## [v1.0.15] - 2026-12-29
