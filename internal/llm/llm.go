@@ -441,9 +441,14 @@ func (c *Client) withRedline(frozen string) string {
 }
 
 func (c *Client) CallTask(taskID, frozen, tail string) (string, int64, int64, error) {
+	return c.CallTaskCtx(context.Background(), taskID, frozen, tail)
+}
+
+// CallTaskCtx 与 CallTask 相同，但接受调用方 ctx：用户点「停止」时取消在途 HTTP 请求。
+func (c *Client) CallTaskCtx(ctx context.Context, taskID, frozen, tail string) (string, int64, int64, error) {
 	frozen = c.withRedline(frozen)
 	msgs := BuildMessages(Zones{Frozen: frozen, Tail: tail})
-	reply, u, err := c.chatWithTask(context.Background(), msgs, taskID)
+	reply, u, err := c.chatWithTask(ctx, msgs, taskID)
 	if err != nil {
 		return "", 0, 0, err
 	}
@@ -515,9 +520,14 @@ func (c *Client) SummarizeCarryover(ctx context.Context, taskID, material string
 // CallTaskPrefill 与 CallTask 相同，但末尾带 assistant 预填（走 beta）。
 // prefill 为空时等价于 CallTask。
 func (c *Client) CallTaskPrefill(taskID, frozen, tail, prefill string) (string, int64, int64, error) {
+	return c.CallTaskPrefillCtx(context.Background(), taskID, frozen, tail, prefill)
+}
+
+// CallTaskPrefillCtx 同 CallTaskPrefill，带可取消 ctx。
+func (c *Client) CallTaskPrefillCtx(ctx context.Context, taskID, frozen, tail, prefill string) (string, int64, int64, error) {
 	frozen = c.withRedline(frozen)
 	msgs := BuildMessages(Zones{Frozen: frozen, Tail: tail})
-	reply, u, err := c.chatWithTaskPrefill(context.Background(), msgs, taskID, prefill)
+	reply, u, err := c.chatWithTaskPrefill(ctx, msgs, taskID, prefill)
 	if err != nil {
 		return "", 0, 0, err
 	}
@@ -525,9 +535,14 @@ func (c *Client) CallTaskPrefill(taskID, frozen, tail, prefill string) (string, 
 }
 
 func (c *Client) CallTaskCarryover(taskID, frozen, carryover, tail string) (string, int64, int64, error) {
+	return c.CallTaskCarryoverCtx(context.Background(), taskID, frozen, carryover, tail)
+}
+
+// CallTaskCarryoverCtx 同 CallTaskCarryover，带可取消 ctx。
+func (c *Client) CallTaskCarryoverCtx(ctx context.Context, taskID, frozen, carryover, tail string) (string, int64, int64, error) {
 	frozen = c.withRedline(frozen)
 	msgs := BuildMessages(Zones{Frozen: frozen, Carryover: carryover, Tail: tail})
-	reply, u, err := c.chatWithTask(context.Background(), msgs, taskID)
+	reply, u, err := c.chatWithTask(ctx, msgs, taskID)
 	if err != nil {
 		return "", 0, 0, err
 	}

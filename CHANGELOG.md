@@ -2,6 +2,11 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [Unreleased]
+
+### Added
+- **WebUI 发送 / 停止按钮**：当前会话有任务在跑时，输入框右侧的绿色发送键变为**红色停止键**（白色方块），点一下立刻停止该任务 —— 后端 `POST /sessions/<key>/stop` → `Gateway.CancelSession` 取消该任务的 ctx：在途模型 HTTP 请求（`llm.Client.CallTaskCtx/CallTaskPrefillCtx/CallTaskCarryoverCtx` + agent `CallCtx/CallPrefillCtx/CallCarryoverCtx`）、正在跑的工具子进程（`Executor.RunCtx` → 杀整个进程组）、以及该任务的子智能体（`subagent.Manager.InterruptByRoot`）一并停；会话回合记「已停止（用户取消）」（status=`stopped`）；任务结束 / 切回会话 / 刷新后按钮状态自动恢复（按 `/sessions` 的 `running` 字段）。新增测试：gateway `TestCancelSessionCancelsRunningTask`、`TestServeSessionStopRoute`；llm `TestCallTaskCtxCancel`。
+
 ## [v1.0.15] - 2026-12-29
 
 ### Changed
