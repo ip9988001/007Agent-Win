@@ -2,7 +2,7 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
-## [Unreleased]
+## [v1.0.16] - 2026-12-30
 
 ### Fixed
 - **`TIMEOUT_SEC` 现在真正生效**：`llm.New` 之前把 `Timeout` 硬编码成 120s，`.env` 里的 `TIMEOUT_SEC` 被忽略；新增 `timeoutFromEnv()`（进程环境变量 → `SUPER_AGENT_ENV` → `config.DefaultEnvCandidates()`，1~3600 秒有效，非法值退回默认 120s）。

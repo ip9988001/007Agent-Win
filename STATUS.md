@@ -11,6 +11,14 @@
   - `docs 提交（HEAD）` docs: L3 status and report（STATUS.md / L3-REPORT.md / README.md）
 - 最终验证环境：Windows Server（amd64）、Go 1.26.12 在 `C:\tools\go\bin`、Git 2.56.1 在 `C:\tools\PortableGit\cmd`、`GOFLAGS=-mod=readonly`
 
+## 阶段 25：v1.0.16（WebUI 停止键 / 会话历史跨翻新显示 / LLM 重试 / DSML 清理，2026-12-30）
+
+- **WebUI 发送/停止按钮**（`9ca07fe`）：会话运行中绿色发送键→红色停止键；`POST /sessions/<key>/stop` → `Gateway.CancelSession` 取消该任务 ctx（模型 HTTP 请求、工具子进程进程组、子智能体一并停）；回合记「已停止（用户取消）」（status=`stopped`）。
+- **会话历史跨翻新段显示 + 「加载更早」**（`8085ea1`）：`SessionDetailPage` 合并 `prev_sessions` 各段 + 当前段；详情新增 `total/before/has_more`，`GET /sessions/<key>?n=…&before=…` 游标翻页；UI 顶部「加载更早」按钮；`SessionMaxPrev` 5 → 20。
+- **LLM 可靠性 + DSML 清理**（`b05d62d`，合并另一个本地会话在 `X:\sa007\repo` 的改动）：`TIMEOUT_SEC` 真正生效（`timeoutFromEnv`）；`chat` 对 408/429/5xx、空 choices、解析失败、网络错误最多重试 3 次（1s/2s，ctx 取消立即停）；`stripToolMarkers` 整块删 DSML `parameter` 区、`synthesize` 清标记并回退机械交付；新增 `llm/retry_test.go`、`agent/dsml_test.go`。
+- **验证**（本机 `X:\sa007` 生产实例）：`go build ./...` 通过、`go test ./...` 全绿；部署备份 `_backup_007_20261230_merge\super-agent.exe.bak`（= 对方 23:33 构建 `1193F7B5…`），新 exe 14,349,824 B；重启后 `/` 含停止键 + 加载更早，`/sessions/ui-my8dftjq-ijm8` 由 2 轮恢复为 **11 轮**、`?n=3&before=3` 翻页正常，实测停止 `stopverify-035026` → `status=stopped`（0.5s 内）。
+- **版本**：`v1.0.16`；Release 资产：`007Agent-Win-win64.zip` + `007Agent-Win-Setup.exe`。
+
 ## 阶段 24：工作区默认关闭（提交 `8764fb9`，2026-12-29）
 
 背景：阶段 10（v1.0.1）给 Windows 默认启用了应用级工作区（`WORKSPACE_DIR=C:\007-Workspace`、`WORKSPACE_STRICT=1`）：进程启动 `MkdirAll`+`Chdir` 到工作区，写/改/删与 bash 绝对路径只在工作区 + `WORKSPACE_ALLOW` + `data\workspace`/`data\artifacts` 内，越界直接拒。实际使用中它把整机任务挡在了工作区外（例：目标在桌面目录时 9–13 轮 bash 全被 `workspace: 命令疑似越出工作区` 拒掉）。本次把这个默认改回「整机可用」。
