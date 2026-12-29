@@ -4,7 +4,11 @@
 
 ## [Unreleased]
 
+### Fixed
+- **WebUI 会话历史跨翻新段显示**：`SessionStore.SessionDetailPage` 把 `prev_sessions`（旧→新）各段与当前段按时间顺序合并后再取最近 n 轮——会话翻新（rollover）不再让旧轮次从 WebUI 消失（之前只读当前段，翻新后界面只剩一两轮）；详情新增分页字段 `total / before / has_more`，`GET /sessions/<key>?n=…&before=…` 支持按游标向前翻页。`SessionMaxPrev`（prev_sessions 保留上限）由 5 放宽到 20。
+
 ### Added
+- **WebUI「加载更早」按钮**：合并后的总轮数 > 已显示轮数时，对话/轨迹页顶部出现「加载更早（已显示最近 x / 共 y 轮）」，点一下向前加载 50 轮；轮询刷新会按 task_id 去重合并，保留已翻出的旧轮次；保持当前视口位置。新增测试 `TestSessionDetailMergesRolloverSegments`。
 - **WebUI 发送 / 停止按钮**：当前会话有任务在跑时，输入框右侧的绿色发送键变为**红色停止键**（白色方块），点一下立刻停止该任务 —— 后端 `POST /sessions/<key>/stop` → `Gateway.CancelSession` 取消该任务的 ctx：在途模型 HTTP 请求（`llm.Client.CallTaskCtx/CallTaskPrefillCtx/CallTaskCarryoverCtx` + agent `CallCtx/CallPrefillCtx/CallCarryoverCtx`）、正在跑的工具子进程（`Executor.RunCtx` → 杀整个进程组）、以及该任务的子智能体（`subagent.Manager.InterruptByRoot`）一并停；会话回合记「已停止（用户取消）」（status=`stopped`）；任务结束 / 切回会话 / 刷新后按钮状态自动恢复（按 `/sessions` 的 `running` 字段）。新增测试：gateway `TestCancelSessionCancelsRunningTask`、`TestServeSessionStopRoute`；llm `TestCallTaskCtxCancel`。
 
 ## [v1.0.15] - 2026-12-29

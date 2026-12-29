@@ -153,6 +153,9 @@ type TaskView interface {
 type SessionView interface {
 	ListSessions() any
 	SessionDetail(key string, n int) any
+	// SessionDetailPage 同 SessionDetail，但按 before（从最新起跳过的轮数）向前翻页：
+	// before=0 取最近 n 轮；before=k 取更早的 n 轮。返回的 detail 带 total/before/has_more。
+	SessionDetailPage(key string, n, before int) any
 	Rename(key, title string) error
 	Delete(key string) error
 	// MarkRead 标记会话已查看（POST /sessions/<key>/read）：侧栏未读绿点变白点。
@@ -1101,7 +1104,14 @@ func (g *Gateway) serveSessions(w http.ResponseWriter, r *http.Request) {
 			n = v
 		}
 	}
-	detail := g.sessions.SessionDetail(key, n)
+	// before=k：向前翻页（取更早的 n 轮，跳过最新 k 轮）——WebUI「加载更早」按钮。
+	before := 0
+	if q := r.URL.Query().Get("before"); q != "" {
+		if v, err := strconv.Atoi(q); err == nil && v > 0 {
+			before = v
+		}
+	}
+	detail := g.sessions.SessionDetailPage(key, n, before)
 	if detail == nil {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
