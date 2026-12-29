@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
   install/install-007.ps1 —— 007 超级 Agent Windows 一键安装（L2）。
@@ -46,7 +46,8 @@
   .env 路径。默认 %ProgramData%\super-agent\.env。
 
 .PARAMETER WorkspaceDir
-  007 工作区目录（写入 .env 的 WORKSPACE_DIR，并创建目录）。默认 C:\007-Workspace。
+  007 工作区目录（写入 .env 的 WORKSPACE_DIR，并创建目录）。**默认空 = 不启用工作区**
+  （不切 cwd、不做路径围栏，整机可用）。显式指定时才建目录并写入 WORKSPACE_DIR；
   .env 已存在时不覆盖已有 WORKSPACE_DIR；不存在该键时补写 WORKSPACE_DIR 与
   WORKSPACE_STRICT=1。可随时改 .env 的 WORKSPACE_DIR / WORKSPACE_ALLOW。
 
@@ -102,7 +103,7 @@ param(
   [string]$ToolsDir = 'C:\tools',
   [switch]$SkipOllama,
   [string]$EnvFile = '',
-  [string]$WorkspaceDir = 'C:\007-Workspace',
+  [string]$WorkspaceDir = '',
   [string]$PlaywrightDir = '',
   [string]$OllamaDir = '',
   [string]$OllamaModelsDir = '',
@@ -132,8 +133,7 @@ try {
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $DataDir) { $DataDir = Join-Path $env:ProgramData 'super-agent\data' }
 if (-not $EnvFile) { $EnvFile = Join-Path $env:ProgramData 'super-agent\.env' }
-if (-not $WorkspaceDir) { $WorkspaceDir = 'C:\007-Workspace' }
-$WorkspaceDir = [System.IO.Path]::GetFullPath($WorkspaceDir)
+if ($WorkspaceDir) { $WorkspaceDir = [System.IO.Path]::GetFullPath($WorkspaceDir) }
 # 所有会被写进环境变量的目录都来自参数；默认值是 Windows 标准 C: 位置（见上 .PARAMETER）。
 if (-not $PlaywrightDir) {
   $localBase = $env:LOCALAPPDATA
@@ -550,7 +550,9 @@ foreach ($d in @($bindir, $toolsBin)) {
 if ($DryRun) {
   Write-Info "DryRun: 将创建目录 $InstallDir、$bindir、$DataDir、$ToolsDir、$toolsBin、$($script:EnvDir)、$WorkspaceDir"
 } else {
-  foreach ($d in @($InstallDir, $bindir, $DataDir, $ToolsDir, $toolsBin, $script:EnvDir, $WorkspaceDir)) {
+  $mkDirs = @($InstallDir, $bindir, $DataDir, $ToolsDir, $toolsBin, $script:EnvDir)
+  if ($WorkspaceDir) { $mkDirs += $WorkspaceDir }
+  foreach ($d in $mkDirs) {
     if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
   }
   Write-Ok "目录就绪：$InstallDir / $DataDir / $ToolsDir / workspace=$WorkspaceDir"
@@ -704,6 +706,13 @@ function Write-EnvTemplate {
     Add-ReportEntry -Name '.env' -Category 'config' -Method 'template' -Status 'present' -Detail $envPath
     return
   }
+  $wsLine1 = '# 工作区（阶段 10，默认关闭）：WORKSPACE_DIR 留空 = 不启用工作区（不切 cwd、不做路径围栏，整机可用）。'
+  $wsLine2 = '# 显式填目录（或安装时 -WorkspaceDir）才启用；启用后 WORKSPACE_STRICT=1 只允许在工作区及 WORKSPACE_ALLOW 内。'
+  if ($WorkspaceDir) {
+    $wsBlock = @($wsLine1, $wsLine2, "WORKSPACE_DIR=$WorkspaceDir", 'WORKSPACE_STRICT=1', '# WORKSPACE_ALLOW=D:\my-project;C:\Users\me\work') -join "`n"
+  } else {
+    $wsBlock = @($wsLine1, $wsLine2, '# WORKSPACE_DIR=C:\007-Workspace', '# WORKSPACE_STRICT=1', '# WORKSPACE_ALLOW=D:\my-project;C:\Users\me\work') -join "`n"
+  }
   $content = @"
 # super-agent.env —— Windows 版（由 install-007.ps1 生成；已存在不覆盖）
 # 逐项填好后再启动 super-agent.exe；密钥值不要提交到任何仓库。
@@ -719,12 +728,7 @@ ADVISOR_MODE=off
 TIMEOUT_SEC=120
 MAX_OUTPUT_CHARS=8000
 DATA_DIR=$DataDir
-# 工作区（阶段 10）：默认 C:\007-Workspace（安装参数 -WorkspaceDir 可覆盖）。
-# WORKSPACE_STRICT=1 时写/改/删与 bash 只允许在工作区及 WORKSPACE_ALLOW 白名单内；
-# 读默认放开（WORKSPACE_STRICT_READ=1 可更严）；0 可关闭围栏（仍保留工作区为默认目录）。
-WORKSPACE_DIR=$WorkspaceDir
-WORKSPACE_STRICT=1
-# WORKSPACE_ALLOW=D:\my-project;C:\Users\me\work
+$wsBlock
 LISTEN_ADDR=127.0.0.1:6262
 # 运行档位已全局锁定为 unrestricted（全量破甲），不再提供 MODE 开关；
 # 即使旧配置里写了 MODE=safe 也会被忽略并归一化为 unrestricted。
@@ -794,9 +798,11 @@ function Ensure-EnvKey {
   [System.IO.File]::WriteAllText($Path, $text, (New-Object System.Text.UTF8Encoding($false)))
 }
 Write-EnvTemplate
-# 已有 .env（幂等重装）：补齐工作区键，不动其它键与密钥；已有 WORKSPACE_DIR 不覆盖。
-Ensure-EnvKey -Path $EnvFile -Key 'WORKSPACE_DIR' -Value $WorkspaceDir
-Ensure-EnvKey -Path $EnvFile -Key 'WORKSPACE_STRICT' -Value '1'
+# 已有 .env（幂等重装）：只有显式指定 -WorkspaceDir 才补齐工作区键；默认不写（工作区默认关闭）。
+if ($WorkspaceDir) {
+  Ensure-EnvKey -Path $EnvFile -Key 'WORKSPACE_DIR' -Value $WorkspaceDir
+  Ensure-EnvKey -Path $EnvFile -Key 'WORKSPACE_STRICT' -Value '1'
+}
 Set-EnvVar 'SUPER_AGENT_ENV' $EnvFile
 # Python UTF-8 模式（跨进程持久化）：避免 Python CLI 在 GBK 管道里打印 emoji 崩溃。
 Set-EnvVar 'PYTHONUTF8' '1'

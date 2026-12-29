@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
   install-windows.ps1 —— 一键安装入口（转发到 install\install-007.ps1，参数原样透传）。
@@ -12,7 +12,7 @@
     InstallDir        C:\sa007
     DataDir           %ProgramData%\super-agent\data
     EnvFile           %ProgramData%\super-agent\.env
-    WorkspaceDir      C:\007-Workspace（007 的默认工作区，写入 .env 的 WORKSPACE_DIR）
+    WorkspaceDir      空（默认不启用工作区；不切 cwd、不做路径围栏。显式指定才写入 .env 的 WORKSPACE_DIR）
     ToolsDir          C:\tools
     PlaywrightDir     %LOCALAPPDATA%\ms-playwright
     OllamaDir         %LOCALAPPDATA%\Programs\Ollama
@@ -49,7 +49,7 @@ param(
   [string]$ToolsDir = 'C:\tools',
   [switch]$SkipOllama,
   [string]$EnvFile = '',
-  [string]$WorkspaceDir = 'C:\007-Workspace',
+  [string]$WorkspaceDir = '',
   [string]$PlaywrightDir = '',
   [string]$OllamaDir = '',
   [string]$OllamaModelsDir = '',

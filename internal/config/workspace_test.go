@@ -26,13 +26,11 @@ func TestWorkspaceDefaults(t *testing.T) {
 	if cfg.WorkspaceStrictRead {
 		t.Fatalf("WorkspaceStrictRead default = true, want false（读默认放开）")
 	}
-	if runtime.GOOS == "windows" {
-		if cfg.WorkspaceDir != `C:\007-Workspace` {
-			t.Fatalf("Windows default WorkspaceDir = %q", cfg.WorkspaceDir)
-		}
-	} else if cfg.WorkspaceDir != "" {
-		t.Fatalf("non-Windows default WorkspaceDir = %q, want empty（旧行为）", cfg.WorkspaceDir)
+	// 默认不启用工作区（Windows / 非 Windows 一致）：空 = 旧行为（不切 cwd、不做路径围栏）。
+	if cfg.WorkspaceDir != "" {
+		t.Fatalf("default WorkspaceDir = %q, want empty（工作区默认关闭）", cfg.WorkspaceDir)
 	}
+	_ = runtime.GOOS
 }
 
 func TestWorkspaceLoadFromEnvFile(t *testing.T) {

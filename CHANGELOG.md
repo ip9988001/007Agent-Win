@@ -2,6 +2,12 @@
 
 本文件记录 007-super-agent 的版本变更，格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [Unreleased]
+
+### Changed
+- **工作区默认关闭**：`DefaultWorkspaceDir()` 在 Windows 上由 `C:\007-Workspace` 改为空串——默认不建工作区目录、不 `os.Chdir`、不注入路径围栏、`executor` 默认目录回落到进程 cwd（与 Linux 一致的旧行为，整机可用）。需要时仍可用 `.env` 的 `WORKSPACE_DIR` 或 `-WorkspaceDir` 显式开启。
+- 安装脚本 `install.ps1` / `install-windows.ps1` / `install/install-007.ps1` 的 `-WorkspaceDir` 默认值改为空，默认不再创建目录、不再写入 `WORKSPACE_DIR` / `WORKSPACE_STRICT`；Inno 安装向导的工作区页默认留空；`install/super-agent.env.example` 的工作区键改为注释（默认关闭）。
+
 ## [v1.0.14] - 2026-12-27
 
 ### Fixed

@@ -1,4 +1,4 @@
-﻿; 007 Agent (Windows Native) single-file installer.
+; 007 Agent (Windows Native) single-file installer.
 ; Built by Inno Setup 6.3+ (x64compatible). The payload is the same
 ; 007Agent-Win-win64.zip published as the Release zip; install.ps1 is bundled
 ; separately so the installer can launch the already verified bootstrap flow.
@@ -150,10 +150,10 @@ begin
 
   WorkspacePage := CreateInputDirPage(wpSelectDir,
     '选择工作区目录', '007 Agent 的工作区放在哪里？',
-    '工作区是 007 读写文件的默认目录（默认 C:\007-Workspace）。安装脚本会创建该目录并写入 .env 的 WORKSPACE_DIR。',
+    '默认留空 = 不启用工作区（不切 cwd、不做路径围栏，整机可用）。填写目录时安装脚本会创建该目录并写入 .env 的 WORKSPACE_DIR。',
     False, '新建文件夹');
-  WorkspacePage.Add('工作区目录：');
-  WorkspacePage.Values[0] := 'C:\007-Workspace';
+  WorkspacePage.Add('工作区目录（可留空）：');
+  WorkspacePage.Values[0] := '';
   if CmdWorkspace <> '' then
     WorkspacePage.Values[0] := CmdWorkspace;
 

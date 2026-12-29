@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
   install.ps1 —— 007 超级 Agent Windows 一行式安装引导（bootstrap）。
@@ -50,8 +50,9 @@
   .env 路径。默认 %ProgramData%\super-agent\.env。
 
 .PARAMETER WorkspaceDir
-  007 工作区目录。默认 C:\007-Workspace。透传给 install-windows.ps1 建目录并写入
-  .env 的 WORKSPACE_DIR（已有 WORKSPACE_DIR 不覆盖；WORKSPACE_STRICT 缺省补 1）。
+  007 工作区目录。**默认空 = 不启用工作区**（不切 cwd、不做路径围栏，整机可用）。
+  显式指定时透传给 install-windows.ps1 建目录并写入 .env 的 WORKSPACE_DIR
+  （已有 WORKSPACE_DIR 不覆盖；WORKSPACE_STRICT 缺省补 1）。
 
 .PARAMETER TaskPrefix
   计划任务名前缀。默认 sa007（临时隔离测试可用 t10 等，卸载时用同一前缀）。
@@ -117,7 +118,7 @@ param(
   [string]$ToolsDir = 'C:\tools',
   [string]$DataDir = '',
   [string]$EnvFile = '',
-  [string]$WorkspaceDir = 'C:\007-Workspace',
+  [string]$WorkspaceDir = '',
   [string]$TaskPrefix = 'sa007',
   [ValidateSet('all', 'core')]
   [string]$Tools = 'all',

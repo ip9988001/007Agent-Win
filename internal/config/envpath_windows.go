@@ -48,9 +48,9 @@ func DefaultDataDir() string {
 	return "./data"
 }
 
-// DefaultWorkspaceDir 是 Windows 上的默认工作区目录（阶段 10）。
-// 安装参数 -WorkspaceDir 可覆盖；.env 的 WORKSPACE_DIR 优先。
-func DefaultWorkspaceDir() string { return `C:\007-Workspace` }
+// DefaultWorkspaceDir 默认空 = 不启用工作区（旧行为：不切 cwd、不做路径围栏，整机可用）。
+// 需要时仍可用 .env 的 WORKSPACE_DIR 显式开启（安装参数 -WorkspaceDir 同理）。
+func DefaultWorkspaceDir() string { return "" }
 
 // EnvPermTooOpen：Windows 的权限模型不是 POSIX mode bits，恒 false。
 func EnvPermTooOpen(fi os.FileInfo) bool { return false }
