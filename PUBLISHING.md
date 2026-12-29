@@ -187,7 +187,7 @@ Get-FileHash .\dist\007Agent-Win-Setup.exe -Algorithm SHA256
 ### 7.3 向导与静默参数
 
 - 标准 Inno 参数：`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=<InstallDir>`。
-- 向导自定义页默认值：安装目录 `C:\sa007`（`DefaultDirName`）、工作区 `C:\007-Workspace`、工具 `all`（39 项）/ `core`（10 项）、Ollama + `qwen3-embedding:0.6b` 勾选、`DEEPSEEK_API_KEY` 密码框留空、完成页「打开 WebUI」勾选。
+- 向导自定义页默认值：安装目录 `C:\sa007`（`DefaultDirName`）、工作区**留空（默认不启用工作区，整机可用；填目录才启用）**、工具 `all`（39 项）/ `core`（10 项）、Ollama + `qwen3-embedding:0.6b` 勾选、`DEEPSEEK_API_KEY` 密码框留空、完成页「打开 WebUI」勾选。
 - 自定义参数（覆盖向导默认值，亦可用于静默测试）：`/Tools=core|all`、`/Workspace=<dir>`、`/SkipOllama`、`/SkipService`、`/SkipTasks`、`/TaskPrefix=<prefix>`、`/Listen=<addr>`、`/ToolsDir=<dir>`、`/DataDir=<dir>`、`/EnvFile=<path>`、`/PlaywrightDir=<dir>`、`/DeepSeekKey=<key>`、`/NoOpen`。
 - 留空 key → 安装器传 `-SkipKeys`，写占位 `sk-placeholder-set-in-webui`；填了 key → 传 `-DeepSeekApiKey`（命令行可见，日常使用向导密码框）。安装器日志/文档不记录 key。
 - 安装阶段在 `PrepareToInstall` 中用 `ExtractTemporaryFile` 把 `{tmp}` payload 取出，再用 `Exec(..., SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode)` 启动 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{tmp}\install.ps1" ... -NoElevate -NonInteractive`；退出码非 0 或缺少 `{app}\bin\super-agent.exe` / `{app}\repo\install\install-007.ps1` 时 `MsgBox` 报错并返回错误字符串，Setup 不进入完成页且以非 0 退出。

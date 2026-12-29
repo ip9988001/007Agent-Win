@@ -11,6 +11,21 @@
   - `docs 提交（HEAD）` docs: L3 status and report（STATUS.md / L3-REPORT.md / README.md）
 - 最终验证环境：Windows Server（amd64）、Go 1.26.12 在 `C:\tools\go\bin`、Git 2.56.1 在 `C:\tools\PortableGit\cmd`、`GOFLAGS=-mod=readonly`
 
+## 阶段 24：工作区默认关闭（提交 `8764fb9`，2026-12-29）
+
+背景：阶段 10（v1.0.1）给 Windows 默认启用了应用级工作区（`WORKSPACE_DIR=C:\007-Workspace`、`WORKSPACE_STRICT=1`）：进程启动 `MkdirAll`+`Chdir` 到工作区，写/改/删与 bash 绝对路径只在工作区 + `WORKSPACE_ALLOW` + `data\workspace`/`data\artifacts` 内，越界直接拒。实际使用中它把整机任务挡在了工作区外（例：目标在桌面目录时 9–13 轮 bash 全被 `workspace: 命令疑似越出工作区` 拒掉）。本次把这个默认改回「整机可用」。
+
+- **`internal/config/envpath_windows.go`**：`DefaultWorkspaceDir()` 由 `C:\007-Workspace` 改为 `""` → `Config.WorkspaceDir` 默认空 → `ResolveWorkspaceDir()` 空 → `main.setupWorkspace()` 首行直接返回：不 `MkdirAll`、不 `os.Chdir`、不调 `nativetools.SetWorkspace`（围栏不装）、不调 `executor.SetWorkspaceDir`（`req.Dir` 为空继承进程 cwd）。需要时仍可用 `.env` 的 `WORKSPACE_DIR` 或 `-WorkspaceDir` 显式开启；工作区代码与 `WORKSPACE_STRICT/ALLOW/STRICT_READ` 均保留。
+- **`internal/config/workspace_test.go`**：`TestWorkspaceDefaults` 改为断言 Windows/非 Windows 默认 `WorkspaceDir == ""`。
+- **`cmd/super-agent/workspace_off_test.go`（新）**：`TestSetupWorkspaceDisabledByDefault` —— 默认配置下 `ResolveWorkspaceDir()==""`、`setupWorkspace()` 返回空、`nativetools.WorkspaceRoot()==""`、进程 cwd 不变。
+- **安装脚本**：`install.ps1` / `install-windows.ps1` / `install/install-007.ps1` 的 `-WorkspaceDir` 默认值改为 `''`；默认不再建工作区目录、不再写 `WORKSPACE_DIR`/`WORKSPACE_STRICT`（显式传 `-WorkspaceDir` 才写）；`installer/007Agent-Win-Setup.iss` 向导工作区页默认留空；`install/super-agent.env.example` 工作区键改为注释。
+- **`CHANGELOG.md`**：`[Unreleased]` 记录「工作区默认关闭」。
+- **文档**：`README.md`（简介 / 铁律 / 支持系统 / 子智能体 / 会话分组 / 安装参数 / 工作区章节）、`PUBLISHING.md`（向导默认值）、本文件更新为「默认不启用工作区，整机可用」。
+- **验证**（本机 X:\sa007 生产实例）：Go 1.26.12 构建（`-trimpath -s -w -X …builtinPromptKey=<取自旧 exe 内置值>`），`go test ./...` 全绿、`go build ./...` 通过；重启后日志 `fullmode routes: … direct=false`、**不再出现 `workspace ready`**；读服务进程 PEB 实测 cwd = `C:\Windows\system32`（未再被 chdir）；`nativetools`/`executor`/`config` 相关测试 ok。本机 `.env` 已移除 `WORKSPACE_DIR`/`WORKSPACE_STRICT`。
+- **副作用**：`subagent_wire.go` 的 wsRoot 为空时回落到 `data\workspace`（子智能体目录 `data\workspace\subagents\…`、会话分组用 `data\workspace`）；产物落盘路径不变（`data\workspace\<taskID>`、`data\artifacts\<taskID>` 为绝对路径）。
+- **提交**：`8764fb9` feat(workspace): disable workspace fence by default (整机可用)（9 文件 +90/-39；另含 README/STATUS/PUBLISHING 文档提交）。
+- 历史阶段 10 记录（下文第八节及以后）保持原样，描述的是当时的默认行为。
+
 ## 新机器恢复记录（阶段 4 · X:\000777，详见 `RECOVERY.md`）
 
 - 提交：`ecc465d` fix(install): windows tool installer fixes（阶段 2 的 `install\install-007.ps1`、`install\windows-tools.json`）；`a138793` feat(windows): restore-session.ps1 for X: persistent session restore（`install\restore-session.ps1`、`install\save-env-snapshot.ps1`、`install\env-snapshot.json`、`verify-windows.ps1` X: 工具链回落）；docs 提交：新机器恢复记录（`RECOVERY.md` / 本节）。

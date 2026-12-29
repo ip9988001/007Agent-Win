@@ -1,12 +1,12 @@
 # 007-super-agent
 
-一个跑在一台服务器上的全能 Agent：收信、分诊、执行、记忆、记账，一个 Go 进程全包。没有 OS 级沙箱，只有一本账；Windows 默认把日常操作收敛到工作区 `C:\007-Workspace`（`WORKSPACE_STRICT=0` 可关）。
+一个跑在一台服务器上的全能 Agent：收信、分诊、执行、记忆、记账，一个 Go 进程全包。没有 OS 级沙箱，只有一本账；**Windows 默认不启用工作区**（`WORKSPACE_DIR` 留空 = 不切 cwd、不做路径围栏，整机可用；需要时可用 `WORKSPACE_DIR` 显式开启）。
 
 ## 安装部署（最快上手）
 
 **Windows（10/11/Server 64 位，管理员 PowerShell）**
 
-1. **方式一（推荐）**：从 [Releases](https://github.com/ip9988001/007Agent-Win/releases/latest) 下载 `007Agent-Win-Setup.exe`，双击安装（只弹一次 UAC）。向导会问安装目录、工作区目录、工具范围（全部 39 项 / 仅核心 10 项）、是否安装 Ollama，以及 DeepSeek Key（**可留空**，装完到 WebUI 里填）。
+1. **方式一（推荐）**：从 [Releases](https://github.com/ip9988001/007Agent-Win/releases/latest) 下载 `007Agent-Win-Setup.exe`，双击安装（只弹一次 UAC）。向导会问安装目录、工作区目录（**可留空**，默认不启用工作区）、工具范围（全部 39 项 / 仅核心 10 项）、是否安装 Ollama，以及 DeepSeek Key（**可留空**，装完到 WebUI 里填）。
 2. **方式二（一行式）**：
 
    ```powershell
@@ -46,7 +46,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:6262/   # 200
 > 唯一保留的约束是账本：每一次调用、每一分钱花销都记下来，可查可审计。
 > **能力不打折，账目不糊涂。**
 >
-> 阶段 10 起，Windows 默认多了一层应用级「工作区」：进程 cwd 与原生工具默认目录切到 `C:\007-Workspace`，严格模式（`WORKSPACE_STRICT=1`）下写/改与 bash 命令只允许落在工作区及白名单内。它拦不住变量展开或自算路径（bash 只是 best-effort 词法检查，**不是 OS 级沙箱**），需要完全放开时设 `WORKSPACE_STRICT=0`。Linux 默认保持旧行为（不设 `WORKSPACE_DIR` 即整机可用）。
+> **工作区默认关闭**：`WORKSPACE_DIR` 默认空 = 不建工作区目录、不 `chdir`、不做路径围栏，进程 cwd 是哪就是哪，bash 可访问任意盘符，写/改无路径校验，整机可用（Windows 与 Linux 一致）。需要时可在 `.env` 里显式设 `WORKSPACE_DIR=<目录>`（并可配 `WORKSPACE_STRICT` / `WORKSPACE_ALLOW` / `WORKSPACE_STRICT_READ`）重新打开应用级「工作区」；它只是 best-effort 词法检查，**不是 OS 级沙箱**。
 
 ---
 
@@ -75,7 +75,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:6262/   # 200
 | --- | --- |
 | Linux（Debian 12） | 一等支持：部署脚本、systemd 守护、39 个工具一键安装都按 Debian 12 做的，已在真实服务器上跑通 |
 | macOS | 核心可以交叉编译（darwin/arm64 已验证编得过），但没在真机上跑过；没有一键安装脚本，工具要自己装，守护进程用 launchd 或直接跑 |
-| Windows（原生，Server/10/11 amd64） | 原生可用（L1–L3）：`install/install-007.ps1` 一键安装（39 工具清单）、`install/install-service.ps1` 注册 Windows 服务（开机自启 + 崩溃重启）、`install/install-tasks.ps1` 注册每日任务与心跳、`install/upgrade-rollback.ps1` 升级失败自动回滚；`verify-windows.ps1` 本地验收 26 项全绿（含工作区启动检查）。v1.0.1 起：Windows 默认工作区 `C:\007-Workspace`（`WORKSPACE_DIR` / `WORKSPACE_STRICT` / `WORKSPACE_ALLOW`），Release 一行式安装的仓库持久化到 `<InstallDir>\repo`。详见 `L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。未在真机重启后验证自启恢复、Ollama 实装，见报告“未验证项” |
+| Windows（原生，Server/10/11 amd64） | 原生可用（L1–L3）：`install/install-007.ps1` 一键安装（39 工具清单）、`install/install-service.ps1` 注册 Windows 服务（开机自启 + 崩溃重启）、`install/install-tasks.ps1` 注册每日任务与心跳、`install/upgrade-rollback.ps1` 升级失败自动回滚；`verify-windows.ps1` 本地验收 26 项全绿（含工作区启动检查）。v1.0.1 引入工作区机制；**提交 8764fb9 起 Windows 默认不启用工作区**（`WORKSPACE_DIR` 默认空，整机可用；显式设置才启用，见下 `WORKSPACE_DIR` / `WORKSPACE_STRICT` / `WORKSPACE_ALLOW`），Release 一行式安装的仓库持久化到 `<InstallDir>\repo`。详见 `L3-REPORT.md`、`install/TOOLS-WINDOWS.md`。未在真机重启后验证自启恢复、Ollama 实装，见报告“未验证项” |
 
 为什么是 Linux 优先：007 是按“常年在线的服务器”设计的——systemd 托管、每天凌晨定时精炼备份、工具链按 Debian 打包。Go 核心本身不依赖 Linux 特性；Windows 原生适配（L1–L3）已把执行层、安装、服务化、计划任务、升级回滚补齐，日常运维仍以 Linux 为主。
 
@@ -189,7 +189,7 @@ Agent 的价值一半在记忆。007 的记忆不是外挂，是框架自己长�
   - `interrupt_agent` — `["<agent_id>"]`：只停当前轮、保留 inbox、不等待、后代继续。
   - `list_agents` — `[]` / `["children"]` / `["descendants"]`：输出 `<id> [running|inactive] — <label>`。
 - **限制与配置**：`SUBAGENT_MAX_DEPTH`（默认 1，子智能体只能再拆一层）、`SUBAGENT_MAX_ACTIVE`（默认 8，每 root 任务树共享名额池，满了直接拒绝不排队）。子执行使用独立 goroutine + 子信号量，不占网关 3 车道。
-- **全能力继承**：子智能体与 007 本体共享同一套加密提示词（全量破甲）、7 个原生工具、registry 全部工具、L1-L3 懒加载、wiki 语义记忆、账本与 forge 数据；只换独立 task/session/上下文与独立子工作区 `%WORKSPACE_DIR%\subagents\<parent_task_id>\<child_id>\`，并追加 `subagent:delegation` 上下文。
+- **全能力继承**：子智能体与 007 本体共享同一套加密提示词（全量破甲）、7 个原生工具、registry 全部工具、L1-L3 懒加载、wiki 语义记忆、账本与 forge 数据；只换独立 task/session/上下文与独立子工作区（启用了 `WORKSPACE_DIR` 时为 `%WORKSPACE_DIR%\subagents\<parent_task_id>\<child_id>\`，默认未启用时回落到 `data\workspace\subagents\<parent_task_id>\<child_id>\`），并追加 `subagent:delegation` 上下文。
 - **结算通知**：子智能体活动结束 + inbox 空 + 直属子智能体都结算后，自动向父任务投递 `Background subagent <id> finished …` + `Its closing message:`；父忙 steer、父闲唤醒同会话新轮。
 - **持久化与冷恢复**：`data/subagents/tasks.json`（子任务表）、`inbox/`、`groups/`、`pending.json`；子会话出现在 `/sessions` 并带 `parent_task_id / origin=subagent / mode / label / delegation_depth`。
 - **协作群 UI**：主会话轮次卡片点「协作群」→ 左侧成员列表（主+后代，状态/模型/token/耗时，点名字进入子会话），右侧消息流（文本气泡 + 工具卡片 + 系统/结算消息），底部输入框：默认发给主智能体，`@` 弹出成员下拉（重名显示 `label · 短id`，也支持 `@<id前6位>`）；找不到成员会中文提示且不发送。
@@ -200,7 +200,7 @@ Agent 的价值一半在记忆。007 的记忆不是外挂，是框架自己长�
 
 WebUI 左侧会话列表对齐 DSH 的工作区视图：
 
-- **按工作区目录分组**：每个会话记录所属工作目录（任务启动时写入 `WORKSPACE_DIR`；旧会话按默认工作区兜底），左侧以文件夹分组显示（组名取目录名、悬浮显示完整路径），可折叠（状态记在浏览器 localStorage），搜索会同时匹配工作区路径 / 会话标题。
+- **按工作区目录分组**：每个会话记录所属工作目录（任务启动时写入；旧会话按默认工作区兜底），左侧以文件夹分组显示（组名取目录名、悬浮显示完整路径），可折叠（状态记在浏览器 localStorage），搜索会同时匹配工作区路径 / 会话标题。默认未启用 `WORKSPACE_DIR` 时该目录为 `data\workspace`（所有会话归一组）。
 - **AGENT-协作区**：固定在左侧底部的独立分组（常驻，不随工作区列表滚走），所有子智能体会话（`origin=subagent`）都归在这里，空时也保留该分组并显示占位提示。
 
 ## 对话 / 轨迹双视图（v1.0.5）
@@ -317,7 +317,7 @@ v1.0.2 起，Release 除 `007Agent-Win-win64.zip` 外还提供单文件安装器
 1. 从 [Releases](https://github.com/ip9988001/007Agent-Win/releases/latest) 下载 `007Agent-Win-Setup.exe`，双击运行；Windows 10/11/Server 64 位。UAC 只弹一次：安装器以管理员权限运行，后续 `install.ps1 -NoElevate` 子进程继承权限，不再弹 UAC。
 2. 向导选项：
    - **安装目录**（Inno 默认目录页）：默认 `C:\sa007`；组件在 `<InstallDir>\bin\super-agent.exe`，持久仓库在 `<InstallDir>\repo`。
-   - **工作区目录**：默认 `C:\007-Workspace`，传给 `-WorkspaceDir`。
+   - **工作区目录**：**默认留空 = 不启用工作区**（整机可用）；填写时才传给 `-WorkspaceDir` 并启用围栏。
    - **工具范围**：`全部工具（39 项，推荐）`（默认）或 `仅核心工具（10 项）`，分别对应 `-Tools all` / `-Tools core`。
    - **Ollama + qwen3-embedding:0.6b**：复选框默认勾选；取消勾选传 `-SkipOllama`。
    - **DEEPSEEK_API_KEY**：密码输入框，**可留空**；留空时传 `-SkipKeys`，安装器写入占位 `sk-placeholder-set-in-webui`，装完到 WebUI 设置里填并重启服务即可。
@@ -328,7 +328,7 @@ v1.0.2 起，Release 除 `007Agent-Win-win64.zip` 外还提供单文件安装器
 
 ```powershell
 .\007Agent-Win-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `
-  /DIR=C:\sa007 /Tools=core /Workspace=C:\007-Workspace `
+  /DIR=C:\sa007 /Tools=core `
   /SkipOllama /NoOpen
 ```
 
@@ -370,7 +370,7 @@ Bootstrap 参数（全部可覆盖，默认 C: 标准位置）：
 | `-ReleaseZipPath` / `-ReleaseZipUrl` | 空 | 本地 zip / 指定下载地址（本地测试、离线、镜像） |
 | `-InstallDir` / `-ToolsDir` | `C:\sa007` / `C:\tools` | 组件目录 / 工具根目录（持久仓库在 `<InstallDir>\repo`） |
 | `-DataDir` / `-EnvFile` | `%ProgramData%\super-agent\data` / `%ProgramData%\super-agent\.env` | 数据目录 / 配置文件 |
-| `-WorkspaceDir` | `C:\007-Workspace` | 007 工作区目录（建目录并写入 `.env` 的 `WORKSPACE_DIR`；已有 `WORKSPACE_DIR` 不覆盖） |
+| `-WorkspaceDir` | 空（不启用工作区） | 007 工作区目录：显式给值时建目录并写入 `.env` 的 `WORKSPACE_DIR`（已有 `WORKSPACE_DIR` 不覆盖）；留空时不建目录、不写 `WORKSPACE_DIR`/`WORKSPACE_STRICT`，整机可用 |
 | `-TaskPrefix` | `sa007` | 计划任务名前缀（隔离测试可用临时前缀，测完用同前缀 `install-tasks.ps1 -Uninstall`） |
 | `-Tools` | `all` | `all`（39 项）或 `core`（10 项） |
 | `-SkipOllama` | 关 | 跳过 Ollama（≈2GB 下载）与 `qwen3-embedding:0.6b` pull |
@@ -394,23 +394,30 @@ Secret `PROMPT_KEY` 未配置时构建仍成功，但 `builtin_prompt_key=no`：
 
 ### 工作区（WORKSPACE_DIR / WORKSPACE_STRICT / WORKSPACE_ALLOW）
 
-阶段 10 把 007 从「整台机器都是工作区」收敛为**有明确工作区**（Windows 默认开启，Linux 保持旧行为）：
+阶段 10 引入了工作区机制；**当前默认关闭**（提交 `8764fb9` 起）：`WORKSPACE_DIR` 默认空 →
+- 不 `MkdirAll` / 不 `os.Chdir`，进程 cwd 是哪就是哪；
+- 不注入 `nativetools` 路径围栏（写/改/删与 bash 不做路径校验），bash 可访问任意盘符；
+- `executor` 在 `req.Dir` 为空时不覆盖默认目录（继承进程 cwd）；
+- 安装脚本默认不写 `WORKSPACE_DIR` / `WORKSPACE_STRICT`，Inno 向导工作区页默认留空。
+
+需要收窄范围时，在 `.env` 显式写 `WORKSPACE_DIR=<目录>` 才启用下表的行为：
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `WORKSPACE_DIR` | Windows：`C:\007-Workspace`（Windows 服务安装在 `C:\Windows\System32` 下继承 cwd 的问题由它解决）；非 Windows：空 = 旧行为（不切目录、不做路径围栏） | 安装参数 `-WorkspaceDir` 可覆盖；`.env` 可改；`WORKSPACE_DIR` 进程环境变量优先于 `.env` |
-| `WORKSPACE_STRICT` | `1`（true） | `1/true/on` 严格模式：写/改/删只允许落在工作区、`WORKSPACE_ALLOW` 白名单与数据目录 `data\workspace`、`data\artifacts`；`0/false/off` 关闭围栏（仍保留工作区作为默认目录） |
-| `WORKSPACE_ALLOW` | 空 | 额外允许读写的目录，`;` 分隔（如 `D:\my-project;C:\Users\me\work`）；数据目录下的 `workspace`、`artifacts` 自动放行，无需写进来 |
+| `WORKSPACE_DIR` | 空（不启用工作区，整机可用） | 显式给目录才启用：安装参数 `-WorkspaceDir` 或 `.env`；`WORKSPACE_DIR` 进程环境变量优先于 `.env` |
+| `WORKSPACE_STRICT` | `1`（true） | 仅在 `WORKSPACE_DIR` 非空时生效：`1/true/on` 写/改/删只允许落在工作区、`WORKSPACE_ALLOW` 与数据目录 `data\workspace`、`data\artifacts`；`0/false/off` 关闭围栏（仍保留工作区作为默认目录） |
+| `WORKSPACE_ALLOW` | 空 | 额外允许读写的目录，`;` 分隔（如 `D:\my-project;C:\Users\me\work`）；数据目录下的 `workspace`、`artifacts` 自动放行 |
 | `WORKSPACE_STRICT_READ` | 空（false） | 可选更严模式：`1` 时 `read/ls/find/grep` 也不许越出工作区与白名单；默认读放开 |
 
-行为：
+行为（仅当显式启用 `WORKSPACE_DIR` 时）：
 
-- **启动**：守护进程加载配置后 `os.MkdirAll(WORKSPACE_DIR)` + `os.Chdir(WORKSPACE_DIR)`（失败只记日志不 fatal），并注入原生工具路径围栏与执行器默认目录；日志有 `workspace ready: dir=... strict=...`。
-- **原生工具默认目录**：`executor` 在 `req.Dir` 为空时用工作区；`read/write/edit/find/ls/grep/bash` 的相对路径基准都是工作区（`dir` 为空或严格模式下越出允许根时回落到工作区）。
-- **写/改围栏**（`write` / `edit`）：对目标路径做逐级符号链接解析（`EvalSymlinks` + 悬空链接处理）后比较真实路径前缀，防 `..` 逃逸、绝对路径越界、符号链接逃逸；越界返回中文错误 `workspace: 路径超出工作区（WORKSPACE_STRICT=1 仅允许写 C:\007-Workspace 及 WORKSPACE_ALLOW）: ...`。
+- **启动**：`os.MkdirAll(WORKSPACE_DIR)` + `os.Chdir(WORKSPACE_DIR)`（失败只记日志不 fatal），注入原生工具路径围栏与执行器默认目录；日志有 `workspace ready: dir=... strict=...`。默认关闭时 `setupWorkspace` 直接返回，日志不出现该行。
+- **原生工具默认目录**：`executor` 在 `req.Dir` 为空时用工作区；`read/write/edit/find/ls/grep/bash` 的相对路径基准都是工作区（`dir` 为空或严格模式下越出允许根时回落到工作区）。默认关闭时 `req.Dir` 为空就继承进程 cwd。
+- **写/改围栏**（`write` / `edit`）：对目标路径做逐级符号链接解析（`EvalSymlinks` + 悬空链接处理）后比较真实路径前缀，防 `..` 逃逸、绝对路径越界、符号链接逃逸；越界返回中文错误 `workspace: 路径超出工作区（WORKSPACE_STRICT=1 仅允许写 <WORKSPACE_DIR> 及 WORKSPACE_ALLOW）: ...`。
 - **读**：默认放开（旧行为），但检测逻辑照常计算真实路径；打开 `WORKSPACE_STRICT_READ=1` 后同样按真实路径前缀拦截。
-- **bash**：`cmd.Dir` = 工作区；严格模式下对命令串做 **best-effort 词法检查**——明显越界的盘符绝对路径 / UNC / MSYS 绝对路径（`/c/...`、`/etc/...`）/ `..` 上跳 / `~` 会拒绝（`/dev/null` 等设备、URL、管道、循环、`echo`、相对路径不误伤）；`WORKSPACE_STRICT=0` 可关。
+- **bash**：`cmd.Dir` = 工作区；严格模式下对命令串做 **best-effort 词法检查**——明显越界的盘符绝对路径 / UNC / MSYS 绝对路径（`/c/...`、`/etc/...`）/ `..` 上跳 / `~` 会拒绝（`/dev/null` 等设备、URL、管道、循环、`echo`、相对路径不误伤）；`WORKSPACE_STRICT=0` 可关。默认关闭时不做词法检查、`cmd.Dir` 继承进程 cwd。
 - **边界（如实说明）**：这是应用层的 best-effort 围栏，**不是 OS 级沙箱**。bash 的变量展开（`$env:TEMP`、`%TEMP%`、`$HOME`）、脚本内部计算出的路径、子进程自己 `chdir`、二进制程序自己的文件访问都检查不到；需要强隔离请用独立用户/虚拟机/容器。写/改围栏对原生 `write`/`edit` 工具可靠，bash 里的写操作只靠上述词法检查兜底。
+- **默认关闭的副作用**：子智能体目录 / 会话分组回落到 `data\workspace`（v1.0.0 旧行为）；产物仍落 `data\workspace\<taskID>`、`data\artifacts\<taskID>`（本来就是绝对路径，不依赖围栏放行）。
 
 ### 源码安装（克隆仓库 + Go 1.26+）
 
@@ -471,14 +478,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 `
 | 脚本 | 关键参数 | 默认值（C: 标准位置） |
 | --- | --- | --- |
 | `install.ps1`（仓库根，一行式 bootstrap） | `-Repo` / `-ReleaseZipPath` / `-ReleaseZipUrl` | `ip9988001/007Agent-Win` / 空 / 空 |
-| | `-InstallDir` / `-ToolsDir` / `-DataDir` / `-EnvFile` / `-WorkspaceDir` / `-PlaywrightDir` / `-OllamaDir` / `-OllamaModelsDir` | 同下表 `install-007` 的 C: 标准默认值（`-WorkspaceDir` 默认 `C:\007-Workspace`） |
+| | `-InstallDir` / `-ToolsDir` / `-DataDir` / `-EnvFile` / `-WorkspaceDir` / `-PlaywrightDir` / `-OllamaDir` / `-OllamaModelsDir` | 同下表 `install-007` 的 C: 标准默认值（`-WorkspaceDir` 默认空 = 不启用工作区） |
 | | `-TaskPrefix` | `sa007`（隔离测试可传临时前缀） |
 | | `-Tools` / `-SkipOllama` / `-SkipKeys` / `-SkipService` / `-SkipTasks` / `-NoElevate` / `-Interactive` / `-NonInteractive` / `-DryRun` / `-Listen` | `all` / 各开关 / `-Listen` 空 |
 | | `-DeepSeekApiKey` / `-PromptKey` | 空（不给则按 环境变量 → 交互 → 占位 / 内置 key） |
 | `install\install-007.ps1`（根转发：`install-windows.ps1`） | `-InstallDir` | `C:\sa007` |
 | | `-DataDir` | `%ProgramData%\super-agent\data` |
 | | `-EnvFile` | `%ProgramData%\super-agent\.env` |
-| | `-WorkspaceDir` | `C:\007-Workspace`（建目录；写入 `.env` 的 `WORKSPACE_DIR`，并补 `WORKSPACE_STRICT=1`；已有非空值不覆盖） |
+| | `-WorkspaceDir` | 空（不启用工作区）；显式给值时建目录、写入 `.env` 的 `WORKSPACE_DIR` 并补 `WORKSPACE_STRICT=1`（已有非空值不覆盖） |
 | | `-ToolsDir` | `C:\tools` |
 | | `-PlaywrightDir` | `%LOCALAPPDATA%\ms-playwright` |
 | | `-OllamaDir` | `%LOCALAPPDATA%\Programs\Ollama` |
